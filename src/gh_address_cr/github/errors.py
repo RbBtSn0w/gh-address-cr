@@ -33,6 +33,10 @@ class GitHubEnvironmentError(GitHubError):
         super().__init__("GITHUB_ENVIRONMENT_FAILED", detail, retryable=False, diagnostics=diagnostics)
 
 
+class GitHubRequestNotSent(GitHubEnvironmentError):
+    """The GitHub subprocess never started."""
+
+
 class GitHubRateLimitError(GitHubError):
     def __init__(self, detail: str, *, diagnostics: dict[str, Any] | None = None):
         super().__init__("GITHUB_RATE_LIMITED", detail, retryable=True, diagnostics=diagnostics)

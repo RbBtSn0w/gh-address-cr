@@ -18,6 +18,7 @@ from gh_address_cr.github.errors import (
     GitHubNoChecksError,
     GitHubNotFoundError,
     GitHubRateLimitError,
+    GitHubRequestNotSent,
     GitHubTransientError,
 )
 from gh_address_cr.github.pr_checks import pr_checks_result
@@ -237,6 +238,7 @@ class GitHubClient:
 
         threads: list[dict[str, Any]] = []
         cursor: str | None = None
+        seen_cursors: set[str] = set()
         while True:
             cmd = [
                 "api",
@@ -254,17 +256,16 @@ class GitHubClient:
                 cmd.extend(["-F", f"after={cursor}"])
             payload = self._read_json(cmd)
             review_threads = _review_threads(payload)
-            for node in _connection_nodes(review_threads):
-                comments_connection = node.get("comments") if isinstance(node.get("comments"), dict) else None
-                comments = (
-                    self._load_thread_comments(str(node["id"]), comments_connection) if comments_connection else []
-                )
+            nodes, cursor = _review_page(review_threads, seen_cursors)
+            for node in nodes:
+                if not isinstance(node.get("id"), str) or not node["id"] or type(node.get("isResolved")) is not bool:
+                    raise GitHubError(protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "Incomplete GitHub thread identity or state.")
+                comments = self._load_thread_comments(str(node["id"]), node.get("comments"))
                 latest = _connection_nodes(node.get("latestComment"))
                 first = _connection_nodes(node.get("firstComment"))
                 latest_node = latest[0] if latest else {}
                 first_node = first[0] if first else {}
-                viewer_reply_checked = bool(viewer_login) and comments_connection is not None
-                viewer_replied, viewer_reply_url = _viewer_reply_evidence(comments, viewer_login)
+                viewer_reply_checked, viewer_reply_url = _viewer_reply_evidence(comments, viewer_login)
                 row = {
                     "id": node["id"],
                     "isResolved": node.get("isResolved"),
@@ -279,7 +280,7 @@ class GitHubClient:
                     "first_body": first_node.get("body"),
                     "latest_body": latest_node.get("body"),
                     "viewer_reply_checked": viewer_reply_checked,
-                    "viewer_replied": viewer_replied,
+                    "viewer_replied": viewer_reply_url is not None,
                     "viewer_reply_url": viewer_reply_url,
                 }
                 first_author_login = _comment_author_login(first_node)
@@ -289,8 +290,7 @@ class GitHubClient:
                 if latest_author_login:
                     row["latest_author_login"] = latest_author_login
                 threads.append(row)
-            has_next_page, cursor = _comment_page_state(review_threads)
-            if not has_next_page:
+            if cursor is None:
                 break
         return threads
 
@@ -521,9 +521,9 @@ class GitHubClient:
         cls._process_viewer_login = None
 
     def _load_thread_comments(self, thread_id: str, initial_connection: dict[str, Any] | None) -> list[dict[str, Any]]:
-        comments = _connection_nodes(initial_connection)
-        has_next_page, cursor = _comment_page_state(initial_connection)
-        if not has_next_page:
+        seen_cursors: set[str] = set()
+        comments, cursor = _review_page(initial_connection, seen_cursors)
+        if cursor is None:
             return comments
 
         query = """query($threadId:ID!,$after:String){
@@ -536,17 +536,16 @@ class GitHubClient:
     }
   }
 }"""
-        seen_cursors: set[str | None] = set()
-        while has_next_page and cursor not in seen_cursors:
-            seen_cursors.add(cursor)
+        while cursor is not None:
             cmd = ["api", "graphql", "-f", f"query={query}", "-F", f"threadId={thread_id}"]
-            if cursor:
-                cmd.extend(["-F", f"after={cursor}"])
+            cmd.extend(["-F", f"after={cursor}"])
             payload = self._read_json(cmd)
-            node = (payload.get("data") or {}).get("node") or {}
-            comment_connection = node.get("comments") if isinstance(node, dict) else {}
-            comments.extend(_connection_nodes(comment_connection))
-            has_next_page, cursor = _comment_page_state(comment_connection)
+            try:
+                connection = payload["data"]["node"]["comments"]
+            except (TypeError, KeyError) as exc:
+                raise GitHubError(protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "Missing GitHub comment page.") from exc
+            nodes, cursor = _review_page(connection, seen_cursors)
+            comments.extend(nodes)
         return comments
 
     def _read_json(self, args: list[str], *, retries: int = READ_ATTEMPTS) -> Any:
@@ -594,7 +593,7 @@ class GitHubClient:
         try:
             return self._runner(cmd)
         except FileNotFoundError as exc:
-            raise GitHubEnvironmentError(
+            raise GitHubRequestNotSent(
                 "Missing GitHub CLI `gh` on PATH.",
                 diagnostics=classify_github_failure(
                     "Missing GitHub CLI `gh` on PATH.",
@@ -606,10 +605,14 @@ class GitHubClient:
 
     @staticmethod
     def _default_runner(cmd: list[str]) -> subprocess.CompletedProcess:
-        from gh_address_cr.core.command_runner import run_cmd
+        from gh_address_cr.core.command_runner import ProcessNotStarted, run_cmd
 
         with gh_call_gate(cmd):
             result = run_cmd(cmd, retries=1, timeout=GH_COMMAND_TIMEOUT_SECONDS)
+        if isinstance(result, ProcessNotStarted):
+            raise GitHubRequestNotSent(
+                result.stderr, diagnostics=classify_github_failure(result.stderr, result.stdout, result.returncode, cmd)
+            )
         category = None
         if result.returncode != 0:
             category = classify_github_failure(result.stderr, result.stdout, result.returncode, cmd)["stderr_category"]
@@ -814,13 +817,29 @@ def _is_stack_capability_error(detail: str) -> bool:
 def _review_threads(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         review_threads = payload["data"]["repository"]["pullRequest"]["reviewThreads"]
-    except KeyError as exc:
+    except (KeyError, TypeError) as exc:
         raise GitHubError(
             protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "GitHub response did not include reviewThreads."
         ) from exc
     if not isinstance(review_threads, dict):
         raise GitHubError(protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "GitHub reviewThreads response must be an object.")
     return review_threads
+
+
+def _review_page(connection: Any, seen: set[str]) -> tuple[list[dict[str, Any]], str | None]:
+    nodes = connection.get("nodes") if isinstance(connection, dict) else None
+    info = connection.get("pageInfo") if isinstance(connection, dict) else None
+    if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
+        raise GitHubError(protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "GitHub review page has invalid nodes.")
+    if not isinstance(info, dict) or type(info.get("hasNextPage")) is not bool:
+        raise GitHubError(protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "GitHub review page has invalid pageInfo.")
+    if not info["hasNextPage"]:
+        return nodes, None
+    cursor = info.get("endCursor")
+    if not isinstance(cursor, str) or not cursor.strip() or cursor in seen:
+        raise GitHubError(protocol_codes.GITHUB_INCOMPLETE_RESPONSE, "GitHub review page cursor did not advance.")
+    seen.add(cursor)
+    return nodes, cursor
 
 
 def _connection_nodes(value: Any) -> list[dict[str, Any]]:
@@ -843,23 +862,27 @@ def _comment_page_state(connection: dict[str, Any] | None) -> tuple[bool, str | 
 
 
 def _viewer_reply_evidence(comments: list[dict[str, Any]], viewer_login: str) -> tuple[bool, str | None]:
-    if not viewer_login:
+    if not viewer_login or not comments:
         return False, None
+    checked = True
     viewer_reply_url = None
     for comment in comments[1:]:
-        author = comment.get("author")
-        author_login = author.get("login") if isinstance(author, dict) else None
-        comment_url = comment.get("url")
-        if author_login == viewer_login and isinstance(comment_url, str) and comment_url.strip():
-            viewer_reply_url = comment_url
-    return bool(viewer_reply_url), viewer_reply_url
+        author = _comment_author_login(comment)
+        url = _nonblank_string(comment.get("url"))
+        if author is None or url is None:
+            checked = False
+        elif author == viewer_login:
+            viewer_reply_url = url
+    return checked, viewer_reply_url
+
+
+def _nonblank_string(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _comment_author_login(comment: dict[str, Any]) -> str | None:
     author = comment.get("author")
-    if isinstance(author, dict) and isinstance(author.get("login"), str):
-        return author["login"]
-    return None
+    return _nonblank_string(author.get("login")) if isinstance(author, dict) else None
 
 
 def _review_login(review: dict[str, Any]) -> str | None:

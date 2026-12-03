@@ -125,6 +125,8 @@ class SideEffectAttempt:
     backoff_until: str | None = None
     last_error: str | None = None
     external_url: str | None = None
+    reply_body_sha256: str | None = None
+    request_not_sent: bool = False
 
     @classmethod
     def new(
@@ -140,6 +142,8 @@ class SideEffectAttempt:
         last_error: str | None = None,
         external_url: str | None = None,
         timestamp: str | None = None,
+        reply_body_sha256: str | None = None,
+        request_not_sent: bool = False,
     ) -> "SideEffectAttempt":
         attempt_id = _stable_id(
             "attempt",
@@ -154,6 +158,8 @@ class SideEffectAttempt:
                 "backoff_until": backoff_until,
                 "last_error": last_error,
                 "external_url": external_url,
+                **({"reply_body_sha256": reply_body_sha256} if reply_body_sha256 else {}),
+                **({"request_not_sent": True} if request_not_sent else {}),
             },
         )
         return cls(
@@ -167,7 +173,15 @@ class SideEffectAttempt:
             backoff_until=backoff_until,
             last_error=last_error,
             external_url=external_url,
+            reply_body_sha256=reply_body_sha256,
+            request_not_sent=request_not_sent,
         )
+
+    @property
+    def outbox_error_type(self) -> str | None:
+        if self.status != "failed":
+            return None
+        return "reconciled_no_effect" if self.request_not_sent else "external_error"
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -181,6 +195,8 @@ class SideEffectAttempt:
             "backoff_until": self.backoff_until,
             "last_error": self.last_error,
             "external_url": self.external_url,
+            **({"reply_body_sha256": self.reply_body_sha256} if self.reply_body_sha256 else {}),
+            **({"request_not_sent": True} if self.request_not_sent else {}),
         }
 
     @classmethod
@@ -196,6 +212,8 @@ class SideEffectAttempt:
             backoff_until=value.get("backoff_until"),
             last_error=value.get("last_error"),
             external_url=value.get("external_url"),
+            reply_body_sha256=value.get("reply_body_sha256"),
+            request_not_sent=value.get("request_not_sent") is True,
         )
 
 
