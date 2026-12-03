@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -63,6 +64,11 @@ def open_item(item_id="local:1"):
 
 
 class NativeWorkflowTests(unittest.TestCase):
+    def assert_published_body(self, body, expected):
+        visible, markers = re.subn(r"<!-- gh-address-cr:reply-v1:[0-9a-f]{64} -->\n\n", "", body)
+        self.assertEqual(markers, 1)
+        self.assertEqual(visible, expected)
+
     def setUp(self):
         patcher = patch(
             "gh_address_cr.core.agent_protocol_submission.GitHubClient",
@@ -756,6 +762,130 @@ class NativeWorkflowTests(unittest.TestCase):
 
                 self.assertEqual(context.exception.reason_code, "UNSUPPORTED_CLASSIFICATION")
 
+    def test_lost_ack_recovery_uses_sent_fix_when_checkout_changes(self):
+        from gh_address_cr.core.errors import WorkflowError
+        from gh_address_cr.github.errors import GitHubNetworkError
+
+        item = {
+            "item_id": "github-thread:T", "item_kind": "github_thread", "thread_id": "T",
+            "state": "publish_ready", "status": "OPEN", "blocking": True,
+            "accepted_response": {"resolution": "fix", "files": ["fix.py"],
+                                  "fix_reply": {"files": ["fix.py"], "summary": "Fix the spelling."},
+                                  "validation_commands": [{"command": "test", "result": "passed"}]},
+        }
+        client = Mock(spec=["viewer_login", "list_pr_commit_shas", "post_reply", "list_threads",
+                            "get_stack_context", "resolve_thread"])
+        client.get_stack_context = UnstackedGitHubClient().get_stack_context
+        client.list_pr_commit_shas.return_value = ["a" * 40, "b" * 40]
+        client.viewer_login.return_value = "viewer"
+        client.post_reply.side_effect = GitHubNetworkError("reply acknowledgement lost")
+        with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, {"GH_ADDRESS_CR_STATE_DIR": state}):
+            manager = self.write_session("owner/repo", "1", item)
+            with patch.object(publisher, "_git_head_commit", return_value="a" * 40), self.assertRaises(WorkflowError):
+                publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+            sent = client.post_reply.call_args.args[-1]
+            self.assertIn("Addressed in `aaaaaaa`", sent)
+            url = "https://github.test/first-send"
+            client.list_threads.return_value = [{
+                "id": "T", "latest_body": sent, "latest_author_login": "viewer", "latest_url": url,
+                "viewer_reply_checked": True, "viewer_replied": True, "viewer_reply_url": url,
+            }]
+            with patch.object(publisher, "_git_head_commit", return_value="b" * 40) as read_head:
+                result = publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+            self.assertEqual(result["status"], "PUBLISH_COMPLETE")
+            read_head.assert_not_called()
+            client.post_reply.assert_called_once()
+            client.resolve_thread.assert_called_once()
+            self.assertEqual(manager.load()["items"][item["item_id"]]["reply_url"], url)
+
+    def test_default_runner_only_unstarted_publish_is_safe_to_retry(self):
+        from gh_address_cr.core.errors import WorkflowError
+        from gh_address_cr.core.runtime_store import RuntimeStore
+        from gh_address_cr.github.client import GitHubClient
+
+        item = {
+            "item_id": "github-thread:T", "item_kind": "github_thread", "thread_id": "T",
+            "state": "publish_ready", "status": "OPEN", "blocking": True,
+            "accepted_response": {"resolution": "clarify", "reply_markdown": "Clarification."},
+        }
+        for started in (False, True):
+            with self.subTest(started=started), tempfile.TemporaryDirectory() as state:
+                with patch.dict(os.environ, {"GH_ADDRESS_CR_STATE_DIR": state}):
+                    manager = self.write_session("owner/repo", "1", item)
+                    client = Mock(spec=["viewer_login", "get_stack_context", "post_reply", "list_threads", "resolve_thread"])
+                    client.viewer_login.return_value = "viewer"
+                    client.get_stack_context = UnstackedGitHubClient().get_stack_context
+                    client.post_reply = GitHubClient().post_reply
+                    with patch("gh_address_cr.core.command_runner.subprocess.Popen") as spawn:
+                        if started:
+                            spawn.return_value.pid = 123
+                            spawn.return_value.communicate.side_effect = OSError("child I/O failed")
+                        else:
+                            spawn.side_effect = FileNotFoundError("gh is missing")
+                        with self.assertRaises(WorkflowError):
+                            publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+                    row, = RuntimeStore(manager.workspace_path).load_outbox()
+                    self.assertEqual(row["error_type"], "external_error" if started else "reconciled_no_effect")
+                    client.post_reply = Mock(return_value="https://github.test/reply")
+                    client.list_threads.return_value = []
+                    if started:
+                        with self.assertRaises(WorkflowError) as error:
+                            publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+                        self.assertEqual(error.exception.reason_code, "PUBLISH_RECONCILE_REQUIRED")
+                        client.post_reply.assert_not_called()
+                    else:
+                        publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+                        client.post_reply.assert_called_once()
+                        client.resolve_thread.assert_called_once()
+
+    def test_publish_recovers_only_the_current_reply_after_lost_acknowledgement(self):
+        from gh_address_cr.core.errors import WorkflowError
+        from gh_address_cr.core.reply_templates import REPLY_ATTRIBUTION
+        from gh_address_cr.github.errors import GitHubNetworkError
+
+        item = {
+            "item_id": "github-thread:T", "item_kind": "github_thread", "thread_id": "T",
+            "state": "publish_ready", "status": "OPEN", "blocking": True,
+            "accepted_response": {"resolution": "clarify", "reply_markdown": "Clarification for this item."},
+        }
+        for observation in ("current", "older", "absent", "manual"):
+            with self.subTest(observation=observation), tempfile.TemporaryDirectory() as state:
+                with patch.dict(os.environ, {"GH_ADDRESS_CR_STATE_DIR": state}):
+                    manager = self.write_session("owner/repo", "1", item)
+                    client = Mock(spec=["post_reply", "resolve_thread", "list_threads", "viewer_login", "get_stack_context"])
+                    client.viewer_login.return_value = "viewer"
+                    client.get_stack_context = UnstackedGitHubClient().get_stack_context
+                    client.post_reply.side_effect = GitHubNetworkError("lost acknowledgement")
+                    with self.assertRaises(WorkflowError):
+                        publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+                    posted = client.post_reply.call_args.args[-1]
+                    url = "https://github.test/" + observation
+                    client.list_threads.return_value = [{
+                        "id": "T", "latest_author_login": "viewer", "latest_url": url,
+                        "latest_body": posted if observation == "current" else f"Older response.\n{REPLY_ATTRIBUTION}",
+                        "viewer_reply_checked": True, "viewer_replied": observation != "absent",
+                        "viewer_reply_url": url if observation != "absent" else None,
+                    }]
+                    if observation in {"older", "manual"}:
+                        from gh_address_cr.core import workflow
+                        from gh_address_cr.core.gate import session_with_remote_threads
+
+                        manager.save(session_with_remote_threads(manager.load(), client.list_threads.return_value,
+                                                                current_login="viewer"))
+                        if observation == "manual":
+                            workflow.record_reply_evidence("owner/repo", "1", item_id=item["item_id"],
+                                                           reply_url=url, author_login="viewer")
+                    if observation in {"current", "manual"}:
+                        publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+                        self.assertEqual(manager.load()["items"][item["item_id"]]["reply_url"], url)
+                        client.resolve_thread.assert_called_once()
+                    else:
+                        with self.assertRaises(WorkflowError) as error:
+                            publisher.publish_github_thread_responses("owner/repo", "1", github_client=client)
+                        self.assertEqual(error.exception.reason_code, "PUBLISH_RECONCILE_REQUIRED")
+                        client.resolve_thread.assert_not_called()
+                    self.assertEqual(client.post_reply.call_count, 1)
+
     def test_publish_reconciles_reply_after_kill_between_post_and_ledger_write(self):
         from gh_address_cr.core import publisher
 
@@ -793,6 +923,9 @@ class NativeWorkflowTests(unittest.TestCase):
                         "latest_author_login": "agent-login",
                         "latest_body": self.posted_body,
                         "latest_url": "https://github.test/reply-recovered",
+                        "viewer_reply_checked": True,
+                        "viewer_replied": True,
+                        "viewer_reply_url": "https://github.test/reply-recovered",
                     }
                 ]
 
@@ -980,8 +1113,11 @@ class NativeWorkflowTests(unittest.TestCase):
                     {
                         "id": "THREAD_1",
                         "isResolved": False,
-                        "latest_author_login": "someone-else",
-                        "latest_body": "An unrelated later comment.",
+                        "latest_author_login": "agent-login",
+                        "latest_body": "Older unrelated reply.\n\n_🤖 Addressed by gh-address-cr_",
+                        "viewer_reply_checked": True,
+                        "viewer_replied": True,
+                        "viewer_reply_url": "https://github.test/other-comment",
                         "latest_url": "https://github.test/other-comment",
                     }
                 ]
@@ -1214,7 +1350,8 @@ class NativeWorkflowTests(unittest.TestCase):
                     "_🤖 Addressed by [gh-address-cr](https://gh-address-cr.rbbtsn0w.me)_\n"
                     )
 
-                self.assertEqual(client.replies[0], (repo, pr_number, "THREAD_1", expected_reply))
+                self.assertEqual(client.replies[0][:3], (repo, pr_number, "THREAD_1"))
+                self.assert_published_body(client.replies[0][3], expected_reply)
                 self.assertEqual(client.resolved[0], (repo, pr_number, "THREAD_1"))
                 self.assertEqual(updated["state"], "closed")
                 self.assertEqual(updated["status"], "CLOSED")
@@ -1708,7 +1845,7 @@ class NativeWorkflowTests(unittest.TestCase):
 
                 publisher.publish_github_thread_responses(repo, pr_number, github_client=client)
 
-                self.assertEqual(client.replies[0], expected)
+                self.assert_published_body(client.replies[0], expected)
                 self.assertNotIn("Severity:", client.replies[0])
                 self.assertNotIn("Reviewer priority:", client.replies[0])
 
@@ -1772,7 +1909,7 @@ class NativeWorkflowTests(unittest.TestCase):
                 result = publisher.publish_github_thread_responses(repo, pr_number, github_client=client)
 
                 self.assertEqual(result["status"], "PUBLISH_COMPLETE")
-                self.assertEqual(client.replies[0], expected)
+                self.assert_published_body(client.replies[0], expected)
 
     def test_publish_github_thread_fix_reuses_git_head_commit_for_batch_publish(self):
         from gh_address_cr.core import publisher
@@ -2145,7 +2282,7 @@ class NativeWorkflowTests(unittest.TestCase):
 
                 publisher.publish_github_thread_responses(repo, pr_number, github_client=client)
 
-                self.assertEqual(client.replies[0], expected)
+                self.assert_published_body(client.replies[0], expected)
 
     def test_publish_github_thread_response_fails_before_side_effect_without_reply_body(self):
         from gh_address_cr.core import publisher

@@ -180,6 +180,12 @@ new side effect is attempted. If the runtime cannot prove whether the prior
 reply happened, publish returns `PUBLISH_RECONCILE_REQUIRED` with
 `waiting_on=reply_reconciliation`. This is a fail-closed machine state: reconcile
 the existing GitHub reply into evidence instead of blindly retrying publish.
+After a lost acknowledgement, automatic recovery requires a viewer reply with
+a verified URL and a body matching the original attempt's stored digest, including its hidden marker. An older unmarked reply requires
+the item-scoped evidence command. A failed call with unconfirmed delivery stays
+blocked even when the reply is not yet visible. If the runtime confirms that
+`gh` could not start, retry after restoring the executable. A malformed or
+incomplete comment history cannot authorize a second POST.
 A side effect is `unknown` only after its executor has exited: while another
 live process is still executing the same reply or resolve, publish returns
 `SIDE_EFFECT_IN_PROGRESS` with `waiting_on=side_effect_execution`; wait and rerun

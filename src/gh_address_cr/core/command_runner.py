@@ -31,6 +31,10 @@ from gh_address_cr.github.transient_failures import is_transient_github_failure_
 _KILL_REAP_TIMEOUT_SECONDS = 5.0
 
 
+class ProcessNotStarted(subprocess.CompletedProcess[str]):
+    """Spawn failed before a subprocess could perform an external action."""
+
+
 def is_transient_gh_failure(
     stderr: str | None = None, stdout: str | None = None, returncode: int | None = None
 ) -> bool:
@@ -92,7 +96,7 @@ def _run_subprocess_attempt(
     except OSError as exc:
         # Spawn failure (e.g. executable missing -> FileNotFoundError): 127.
         return (
-            subprocess.CompletedProcess(args=cmd, returncode=127, stdout="", stderr=f"Failed to execute {tool_name}: {exc}"),
+            ProcessNotStarted(args=cmd, returncode=127, stdout="", stderr=f"Failed to execute {tool_name}: {exc}"),
             None,
         )
     try:

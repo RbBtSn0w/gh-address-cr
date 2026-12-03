@@ -462,6 +462,7 @@ else:
                     "isOutdated": False,
                     "path": "src/open.py",
                     "line": 12,
+                    'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [{'url': 'https://example.test/thread/open', 'author': {'login': 'reviewer'}}]},
                     "firstComment": {"nodes": [{"url": "https://example.test/thread/open", "body": "Still open."}]},
                     "latestComment": {"nodes": [{"url": "https://example.test/thread/open", "body": "Still open."}]},
                 }
@@ -603,6 +604,7 @@ else:
                     "path": "src/simple.py",
                     "line": 7,
                     "comments": {
+                        "pageInfo": {"hasNextPage": False},
                         "nodes": [
                             {
                                 "url": "https://example.test/thread/simple",
@@ -689,6 +691,7 @@ else:
                     "path": "src/lean.py",
                     "line": 17,
                     "comments": {
+                        "pageInfo": {"hasNextPage": False},
                         "nodes": [
                             {
                                 "url": "https://example.test/thread/lean",
@@ -731,6 +734,7 @@ else:
                     "path": "src/summary.py",
                     "line": 18,
                     "comments": {
+                        "pageInfo": {"hasNextPage": False},
                         "nodes": [
                             {
                                 "url": "https://example.test/thread/summary",
@@ -888,6 +892,7 @@ else:
                     "path": "src/address.py",
                     "line": 14,
                     "comments": {
+                        "pageInfo": {"hasNextPage": False},
                         "nodes": [
                             {
                                 "url": "https://example.test/thread/address",
@@ -929,6 +934,7 @@ else:
                     "path": "src/stale.py",
                     "line": 21,
                     "comments": {
+                        "pageInfo": {"hasNextPage": False},
                         "nodes": [
                             {
                                 "url": "https://example.test/thread/stale",
@@ -1671,7 +1677,7 @@ if sys.argv[1:3] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/thread.py',
                             'line': 12,
-                            'comments': {'nodes': [
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [
                                 {'url': 'https://example.test/thread/actionable', 'body': 'Please fix this.', 'author': {'login': 'reviewer'}},
                             ]},
                             'firstComment': {'nodes': [{'url': 'https://example.test/thread/actionable', 'body': 'Please fix this.'}]},
@@ -2028,6 +2034,7 @@ if sys.argv[1:3] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/cli.py',
                             'line': 6,
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [{'url': 'https://example.test/thread/cli', 'author': {'login': 'reviewer'}}]},
                             'firstComment': {'nodes': [{'url': 'https://example.test/thread/cli', 'body': 'cli'}]},
                             'latestComment': {'nodes': [{'url': 'https://example.test/thread/cli', 'body': 'cli'}]},
                         }]
@@ -2156,6 +2163,7 @@ if sys.argv[1:3] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/remote.py',
                             'line': 3,
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [{'url': 'https://example.test/thread/remote', 'author': {'login': 'reviewer'}}]},
                             'firstComment': {'nodes': [{'url': 'https://example.test/thread/remote', 'body': 'remote'}]},
                             'latestComment': {'nodes': [{'url': 'https://example.test/thread/remote', 'body': 'remote'}]},
                         }]
@@ -2370,6 +2378,7 @@ if sys.argv[1:3] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/a.py',
                             'line': 4,
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [{'url': 'https://example.test/thread/A', 'author': {'login': 'reviewer'}}]},
                             'firstComment': {'nodes': [{'url': 'https://example.test/thread/A', 'body': 'Please fix'}]},
                             'latestComment': {'nodes': [{'url': 'https://example.test/thread/A', 'body': 'Please fix'}]},
                         }]
@@ -2406,6 +2415,7 @@ node = {{
     'isOutdated': False,
     'path': 'src/reopened.py',
     'line': 4,
+    'comments': {{'pageInfo': {{'hasNextPage': False}}, 'nodes': [{{'url': 'https://example.test/thread/reopened', 'author': {{'login': 'reviewer'}}}}]}},
     'firstComment': {{'nodes': [{{'url': 'https://example.test/thread/reopened', 'body': 'Please revisit this.'}}]}},
     'latestComment': {{'nodes': [{{'url': 'https://example.test/thread/reopened', 'body': 'Please revisit this.'}}]}},
 }}
@@ -2462,6 +2472,7 @@ if sys.argv[1:3] == ['api', 'graphql']:
                             'isOutdated': True,
                             'path': 'src/stale.py',
                             'line': 9,
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [{'url': 'https://example.test/thread/stale', 'author': {'login': 'reviewer'}}]},
                             'firstComment': {'nodes': [{'url': 'https://example.test/thread/stale', 'body': 'Still needs handling.'}]},
                             'latestComment': {'nodes': [{'url': 'https://example.test/thread/stale', 'body': 'Still needs handling.'}]},
                         }]
@@ -2531,7 +2542,7 @@ if args[:2] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/a.py',
                             'line': 4,
-                            'comments': {'nodes': [
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [
                                 {'url': 'https://example.test/thread/done', 'body': 'Done', 'author': {'login': 'reviewer'}},
                                 {'url': 'https://example.test/thread/done#reply', 'body': 'Handled', 'author': {'login': 'agent-login'}},
                             ]},
@@ -2616,7 +2627,7 @@ if args[:2] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/a.py',
                             'line': 4,
-                            'comments': {'nodes': [
+                            'comments': {'pageInfo': {'hasNextPage': False}, 'nodes': [
                                 {'url': 'https://example.test/thread/done', 'body': 'Done', 'author': {'login': 'reviewer'}},
                             ]},
                             'firstComment': {'nodes': [{'url': 'https://example.test/thread/done', 'body': 'Done'}]},
@@ -2704,7 +2715,7 @@ if args[:2] == ['api', 'graphql']:
                             'isOutdated': False,
                             'path': 'src/a.py',
                             'line': 4,
-                            'comments': {{'nodes': [
+                            'comments': {{'pageInfo': {{'hasNextPage': False}}, 'nodes': [
                                 {{'url': 'https://example.test/thread/done', 'body': 'Done', 'author': {{'login': 'reviewer'}}}},
                                 {{'url': 'https://example.test/thread/done#reply', 'body': 'Handled', 'author': {{'login': 'agent-login'}}}},
                             ]}},

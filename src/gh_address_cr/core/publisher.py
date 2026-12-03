@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import time
 from datetime import datetime
+from functools import cache, partial
 from typing import Any, Callable
 
 from gh_address_cr.core import command_templates, protocol_codes, side_effect_outbox
@@ -11,9 +13,7 @@ from gh_address_cr.core.commit_membership import commit_in_pr
 from gh_address_cr.core.errors import WorkflowError
 from gh_address_cr.core.parallel_reads import gather_reads
 from gh_address_cr.core.primary_action import project_context_summary
-from gh_address_cr.core.reply_templates import (
-    KNOWN_REPLY_ATTRIBUTIONS,
-)
+from gh_address_cr.core.reply_templates import REPLY_ATTRIBUTION
 from gh_address_cr.core.reply_templates import (
     clarify_reply as render_clarify_reply,
 )
@@ -55,7 +55,7 @@ from gh_address_cr.core.utils import (
 from gh_address_cr.evidence.ledger import EvidenceLedger, SideEffectAttempt
 from gh_address_cr.github.client import GitHubClient
 from gh_address_cr.github.diagnostics import github_waiting_on
-from gh_address_cr.github.errors import GitHubError
+from gh_address_cr.github.errors import GitHubAuthError, GitHubError, GitHubRequestNotSent
 
 
 def _build_publish_plans(
@@ -68,6 +68,14 @@ def _build_publish_plans(
     client: Any,
 ) -> list[dict[str, Any]]:
     default_commit_hash = None
+
+    def default_commit(item_id: str) -> str:
+        nonlocal default_commit_hash
+        if default_commit_hash is None:
+            default_commit_hash = _default_commit_hash_for_publish(session)
+            _require_fallback_commit_in_pr(session, ledger, item_id, agent_id, repo, pr_number, client, default_commit_hash)
+        return default_commit_hash
+
     plans: list[dict[str, Any]] = []
     for item_id, item in publish_items:
         response = item.get("accepted_response")
@@ -94,44 +102,40 @@ def _build_publish_plans(
                 message=f"Publish-ready item has no GitHub thread id: {item_id}",
                 payload={"item_id": item_id},
             )
-        resolved_commit_hash = ""
-        need_default = False
-        if isinstance(response, dict):
-            fix_reply = response.get("fix_reply")
-            if isinstance(fix_reply, dict):
-                if not str(fix_reply.get("commit_hash") or "").strip():
-                    if not _item_commit_hash(item):
-                        need_default = True
-
-        if need_default:
-            if default_commit_hash is None:
-                default_commit_hash = _default_commit_hash_for_publish(session)
-                _require_fallback_commit_in_pr(session, ledger, item_id, agent_id, repo, pr_number, client, default_commit_hash)
-            resolved_commit_hash = default_commit_hash
-
-        hydrated_response = _hydrate_publish_response(session, item, response, default_commit_hash=resolved_commit_hash)
-        reply_body, error = publish_reply_body(item, hydrated_response)
-        if not reply_body:
-            _record_publish_blocked(session, ledger, item_id, agent_id, error or protocol_codes.MISSING_PUBLISH_REPLY)
-            session_store.save_session(repo, pr_number, session)
-            raise WorkflowError(
-                status=protocol_codes.PUBLISH_BLOCKED,
-                reason_code=error or protocol_codes.MISSING_PUBLISH_REPLY,
-                waiting_on="reply_evidence",
-                exit_code=5,
-                message=f"Publish-ready item has no valid GitHub reply body: {item_id}",
-                payload={"item_id": item_id},
-            )
-        plans.append(
-            {
-                "item_id": item_id,
-                "item": item,
-                "response": hydrated_response,
-                "thread_id": thread_id,
-                "reply_body": reply_body,
-            }
+        render = cache(partial(_render_planned_reply, session, ledger, item_id, item, response, agent_id, default_commit))
+        prior = side_effect_outbox.side_effect_state(
+            session, effect_type="github_reply", idempotency_key=_side_effect_key(session, item_id, "github_reply")
         )
+        replay = prior is not None and (
+            prior["status"] == "succeeded" or prior["owner_alive"] or side_effect_outbox.reply_needs_reconciliation(prior)
+        )
+        # Validate fresh plans before the first mutation in the batch. Recovery
+        # uses the original attempt and needs a new body only for a proven retry.
+        if not replay:
+            render()
+        plans.append({"item_id": item_id, "item": item, "thread_id": thread_id, "render_reply": render})
     return plans
+
+
+def _render_planned_reply(
+    session: dict[str, Any], ledger: EvidenceLedger, item_id: str, item: dict[str, Any],
+    response: dict[str, Any], agent_id: str, default_commit: Callable[[str], str],
+) -> str:
+    fallback = ""
+    fix = response.get("fix_reply")
+    if isinstance(fix, dict) and not str(fix.get("commit_hash") or "").strip() and not _item_commit_hash(item):
+        fallback = default_commit(item_id)
+    hydrated = _hydrate_publish_response(session, item, response, default_commit_hash=fallback)
+    body, error = publish_reply_body(item, hydrated)
+    if body:
+        return body
+    reason = error or protocol_codes.MISSING_PUBLISH_REPLY
+    _record_publish_blocked(session, ledger, item_id, agent_id, reason)
+    session_store.save_session(session["repo"], str(session["pr_number"]), session)
+    raise WorkflowError(
+        status=protocol_codes.PUBLISH_BLOCKED, reason_code=reason, waiting_on="reply_evidence", exit_code=5,
+        message=f"Publish-ready item has no valid GitHub reply body: {item_id}", payload={"item_id": item_id},
+    )
 
 
 def _execute_single_publish_plan(
@@ -157,16 +161,21 @@ def _execute_single_publish_plan(
     )
     if reply_state is not None and reply_state["status"] == "succeeded" and reply_state["external_result_reference"]:
         reply_url = str(reply_state["external_result_reference"])
-    if not reply_url and reply_state is not None and reply_state["owner_alive"]:
+    if reply_state is not None and reply_state["owner_alive"]:
         raise side_effect_outbox.side_effect_in_progress(session, effect_type="github_reply")
-    if not reply_url and reply_state is not None and reply_state["status"] == "unknown":
-        reconciled_url = _reconcile_in_flight_reply(client, repo, str(pr_number), thread_id, publisher_login)
+    if reply_state is not None and side_effect_outbox.reply_needs_reconciliation(reply_state):
+        thread = _read_thread_for_reconciliation(client, repo, str(pr_number), thread_id)
+        expected_digest = _sent_reply_digest(ledger, item_id, reply_key)
+        reply_url = None  # A refreshed session may contain an unrelated viewer comment.
+        reconciled_url = _matching_reply_url(thread, publisher_login, expected_digest) or _manual_reply_after_attempt(
+            ledger, item_id, reply_key, publisher_login
+        )
         if reconciled_url is None:
             # The narrow latest-comment match found nothing. That alone doesn't tell us
             # whether the crash happened before post_reply() ever ran (safe to retry)
             # or after it succeeded but the reply is no longer the latest comment
             # (ambiguous). Check the broader viewer-reply signal before blocking.
-            if not _publisher_never_replied(client, repo, str(pr_number), thread_id):
+            if reply_state["status"] != "unknown" or not _publisher_never_replied(thread):
                 _record_publish_blocked(session, ledger, item_id, agent_id, protocol_codes.PUBLISH_RECONCILE_REQUIRED)
                 session_store.save_session(repo, pr_number, session)
                 raise WorkflowError(
@@ -184,6 +193,7 @@ def _execute_single_publish_plan(
                     ),
                     payload={"item_id": item_id},
                 )
+            plan["render_reply"]()
             reconcile_side_effect_no_effect(
                 session,
                 effect_type="github_reply",
@@ -227,8 +237,9 @@ def _execute_single_publish_plan(
             side_effect_type="github_reply",
             idempotency_key=reply_key,
             timestamp=timestamp,
-            call=lambda: client.post_reply(repo, str(pr_number), thread_id, str(plan["reply_body"])),
-            external_url=lambda result: result,
+            client=client,
+            thread_id=thread_id,
+            reply_body=plan["render_reply"](),
         )
         ledger.append_event(
             session_id=str(session["session_id"]),
@@ -242,7 +253,7 @@ def _execute_single_publish_plan(
         )
     item["reply_posted"] = True
     item["reply_url"] = reply_url
-    item["reply_evidence"] = {"reply_url": reply_url, "author_login": publisher_login}
+    item["reply_evidence"] = {"reply_url": reply_url, "author_login": publisher_login or agent_id}
 
     resolve_state = side_effect_outbox.side_effect_state(
         session, effect_type="github_resolve", idempotency_key=resolve_key
@@ -262,8 +273,8 @@ def _execute_single_publish_plan(
             side_effect_type="github_resolve",
             idempotency_key=resolve_key,
             timestamp=timestamp,
-            call=lambda: client.resolve_thread(repo, str(pr_number), thread_id),
-            external_url=lambda _result: thread_id,
+            client=client,
+            thread_id=thread_id,
         )
         ledger.append_event(
             session_id=str(session["session_id"]),
@@ -300,76 +311,73 @@ def _execute_single_publish_plan(
     return item_id
 
 
-def _reconcile_in_flight_reply(
-    client: Any,
-    repo: str,
-    pr_number: str,
-    thread_id: str,
-    publisher_login: str,
-) -> str | None:
-    """Match only the thread's latest comment by login + attribution footer; anything less certain returns None."""
-    list_threads = getattr(client, "list_threads", None)
-    if not callable(list_threads) or not publisher_login:
+def _manual_reply_after_attempt(ledger: EvidenceLedger, item_id: str, key: str, login: str) -> str | None:
+    if not login:
         return None
-    try:
-        threads = list_threads(repo, pr_number)
-    except Exception:
-        return None
-    for thread in threads or []:
-        if not isinstance(thread, dict) or str(thread.get("id") or "") != thread_id:
+    for event in reversed(ledger.load()):
+        if event.item_id != item_id:
             continue
-        latest_author = thread.get("latest_author_login")
-        # This is a proof match, so a non-str latest_body (bytes, or a structured
-        # value, depending on the client implementation) must fail the match rather
-        # than being stringified: str()-coercing a dict/list could accidentally
-        # contain REPLY_ATTRIBUTION as a substring of its repr, causing a false-
-        # positive adoption of the wrong URL.
-        raw_latest_body = thread.get("latest_body")
-        latest_body = raw_latest_body if isinstance(raw_latest_body, str) else ""
-        latest_url = thread.get("latest_url")
-        if (
-            latest_author == publisher_login
-            and any(attr in latest_body for attr in KNOWN_REPLY_ATTRIBUTIONS)
-            and latest_url
-        ):
-            return str(latest_url)
-        return None
+        payload = event.payload
+        if event.event_type == "side_effect_attempt" and payload.get("idempotency_key") == key:
+            break
+        if event.event_type == "reply_posted" and payload.get("source") == "manual_reconcile":
+            url = payload.get("reply_url")
+            if payload.get("author_login") == login and isinstance(url, str) and url.strip():
+                return url
     return None
 
 
-def _publisher_never_replied(client: Any, repo: str, pr_number: str, thread_id: str) -> bool:
-    """True only when GitHub proves the publisher has posted no reply anywhere on this thread.
+def _sent_reply_digest(ledger: EvidenceLedger, item_id: str, key: str) -> str | None:
+    for event in reversed(ledger.load(event_type="side_effect_attempt")):
+        payload = event.payload
+        if event.item_id == item_id and payload.get("idempotency_key") == key and payload.get("status") == "in_flight":
+            digest = payload.get("reply_body_sha256")
+            return digest if isinstance(digest, str) else None
+    return None
 
-    Distinguishes two crash windows that both leave a dangling `in_flight` marker: a
-    kill *after* `post_reply()` succeeded (ambiguous -- something may need adopting)
-    from a kill *before* it ever ran (nothing was posted, so a normal retry is safe).
-    `_reconcile_in_flight_reply` only checks the thread's *latest* comment, which
-    proves the first case but not the absence of the second; `viewer_replied` scans
-    every comment on the thread, so it proves absence when false.
 
-    Any inability to fetch or interpret thread state is NOT proof of safety -- this
-    returns False (fall back to manual reconciliation) rather than guessing.
-    """
-    list_threads = getattr(client, "list_threads", None)
-    if not callable(list_threads):
-        return False
+def _reply_body_sha256(body: str) -> str:
+    return hashlib.sha256(body.rstrip("\r\n").encode()).hexdigest()
+
+
+def _marked_reply(key: str, nonce: str, body: str) -> str:
+    digest = hashlib.sha256(f"{key}:{nonce}".encode()).hexdigest()
+    marker = f"<!-- gh-address-cr:reply-v1:{digest} -->"
+    footer = f"{REPLY_ATTRIBUTION}\n"
+    if body.endswith(footer):
+        return f"{body.removesuffix(footer)}{marker}\n\n{footer}"
+    return f"{body}\n\n{marker}"
+
+
+def _read_thread_for_reconciliation(client: Any, repo: str, pr_number: str, thread_id: str) -> dict[str, Any]:
     try:
-        threads = list_threads(repo, pr_number)
+        threads = client.list_threads(repo, pr_number)
+        return next((row for row in threads if isinstance(row, dict) and row.get("id") == thread_id), {})
     except Exception:
-        return False
-    for thread in threads or []:
-        if not isinstance(thread, dict) or str(thread.get("id") or "") != thread_id:
-            continue
-        if thread.get("viewer_reply_checked") is not True:
-            return False
-        viewer_replied = thread.get("viewer_replied")
-        if not isinstance(viewer_replied, bool):
-            # This is meant to be a proof check, not a best-effort guess: a client
-            # that sets viewer_reply_checked=True without reliably populating
-            # viewer_replied as an actual bool has not proven anything.
-            return False
-        return not viewer_replied
-    return False
+        return {}
+
+
+def _matching_reply_url(thread: dict[str, Any], login: str, expected_digest: str | None) -> str | None:
+    url = thread.get("latest_url")
+    body = thread.get("latest_body")
+    if (
+        login
+        and expected_digest
+        and isinstance(body, str)
+        and _reply_body_sha256(body) == expected_digest
+        and thread.get("latest_author_login") == login
+        and thread.get("viewer_reply_checked") is True
+        and thread.get("viewer_replied") is True
+        and isinstance(url, str)
+        and url.strip()
+        and url == thread.get("viewer_reply_url")
+    ):
+        return url
+    return None
+
+
+def _publisher_never_replied(thread: dict[str, Any]) -> bool:
+    return thread.get("viewer_reply_checked") is True and thread.get("viewer_replied") is False
 
 
 def _wait_for_remote_thread_resolution(
@@ -435,7 +443,7 @@ def _publish_once(
     # blocking stack check still raises first and no GitHub write has happened either way.
     stack_outcome, login_outcome = gather_reads(
         lambda: _verify_publish_revision_bindings(repo, str(pr_number), session, publish_items, client),
-        lambda: _publisher_login(client, fallback=agent_id),
+        lambda: _publisher_login(client),
     )
     stack_outcome.unwrap()
     publisher_login = login_outcome.unwrap()
@@ -551,16 +559,14 @@ def _publish_ready_items(session: dict[str, Any]) -> list[tuple[str, dict[str, A
     return ready
 
 
-def _publisher_login(client: Any, *, fallback: str) -> str:
+def _publisher_login(client: Any) -> str:
     viewer_login = getattr(client, "viewer_login", None)
     if callable(viewer_login):
         try:
-            login = str(viewer_login() or "").strip()
+            return str(viewer_login() or "").strip()
         except GitHubError:
-            login = ""
-        if login:
-            return login
-    return fallback
+            return ""
+    return ""
 
 
 def _github_thread_id(item_id: str, item: dict[str, Any]) -> str:
@@ -760,8 +766,9 @@ def _execute_github_side_effect(
     side_effect_type: str,
     idempotency_key: str,
     timestamp: str,
-    call: Callable[[], Any],
-    external_url: Callable[[Any], str],
+    client: Any,
+    thread_id: str,
+    reply_body: str | None = None,
 ) -> Any:
     """Run one GitHub mutation under its outbox execution guard.
 
@@ -771,7 +778,10 @@ def _execute_github_side_effect(
     released by the OS and the next load demotes the attempt to ``unknown``.
     """
 
-    def record(status: str, *, external_url: str | None = None, last_error: str | None = None) -> None:
+    def record(
+        status: str, *, external_url: str | None = None, last_error: str | None = None,
+        reply_body_sha256: str | None = None, request_not_sent: bool = False,
+    ) -> None:
         _record_side_effect_attempt(
             ledger,
             session=session,
@@ -784,19 +794,29 @@ def _execute_github_side_effect(
             timestamp=timestamp,
             external_url=external_url,
             last_error=last_error,
+            reply_body_sha256=reply_body_sha256,
+            request_not_sent=request_not_sent,
         )
 
     with side_effect_outbox.execution_guard(
         session, effect_type=side_effect_type, idempotency_key=idempotency_key
-    ):
-        record("in_flight")
+    ) as nonce:
+        marked = _marked_reply(idempotency_key, nonce, reply_body) if reply_body is not None else None
+        record("in_flight", reply_body_sha256=_reply_body_sha256(marked) if marked is not None else None)
         try:
-            result = call()
+            if marked is not None:
+                result = client.post_reply(repo, str(pr_number), thread_id, marked)
+            else:
+                client.resolve_thread(repo, str(pr_number), thread_id)
+                result = thread_id
         except GitHubError as exc:
-            record("failed", last_error=str(exc))
+            not_sent = isinstance(exc, GitHubRequestNotSent) or (
+                isinstance(exc, GitHubAuthError) and exc.diagnostics.get("returncode") == 4
+            )
+            record("failed", last_error=str(exc), request_not_sent=not_sent)
             session_store.save_session(repo, pr_number, session)
             raise _publish_error(repo, pr_number, item_id, exc) from exc
-        record("succeeded", external_url=external_url(result))
+        record("succeeded", external_url=result)
     return result
 
 
@@ -813,6 +833,8 @@ def _record_side_effect_attempt(
     timestamp: str,
     external_url: str | None = None,
     last_error: str | None = None,
+    reply_body_sha256: str | None = None,
+    request_not_sent: bool = False,
 ) -> None:
     attempt = SideEffectAttempt.new(
         session_id=str(session["session_id"]),
@@ -822,6 +844,8 @@ def _record_side_effect_attempt(
         status=status,
         retry_count=0,
         last_error=last_error,
+        reply_body_sha256=reply_body_sha256,
+        request_not_sent=request_not_sent,
         external_url=external_url,
         timestamp=timestamp,
     )

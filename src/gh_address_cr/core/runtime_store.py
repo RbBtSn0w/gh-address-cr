@@ -738,10 +738,13 @@ class RuntimeStore:
         owner_token: str | None = None,
         evidence: list[dict[str, Any]] | None = None,
     ) -> OutboxCommit:
+        transaction_id = uuid.uuid4().hex
         return self._transition_outbox(
             "status = 'in_flight', attempt_count = attempt_count + 1, "
-            "error_type = NULL, external_result_reference = NULL, owner_token = ?, in_flight_since = ?",
-            (owner_token, _utc_now()),
+            "error_type = NULL, external_result_reference = NULL, owner_token = ?, in_flight_since = ?, "
+            "transaction_id = COALESCE(transaction_id, ?)",
+            (owner_token, _utc_now(), transaction_id),
+            transaction_id=transaction_id,
             command_id=command_id,
             allowed_statuses=("planned", "failed", "unknown"),
             operation="outbox_execute",
@@ -783,8 +786,10 @@ class RuntimeStore:
                 "UPDATE outbox_commands SET status = ?, error_type = ?, external_result_reference = ?, "
                 "owner_token = NULL, in_flight_since = NULL "
                 "WHERE command_id = ? AND (status = 'unknown' OR "
+                "(status = 'failed' AND effect_type = 'github_reply' AND error_type IS NOT 'reconciled_no_effect' "
+                "AND ? IS NULL AND (? = 'succeeded' OR ? = 'reconciled_no_effect')) OR "
                 "(status = 'in_flight' AND (owner_token IS NULL OR owner_token = ?)))",
-                (status, error_type, external_result_reference, command_id, owner_token),
+                (status, error_type, external_result_reference, command_id, owner_token, status, error_type, owner_token),
             )
             if cursor.rowcount != 1:
                 raise PersistenceInvalidError(
@@ -893,13 +898,13 @@ class RuntimeStore:
         assignment_params: tuple[Any, ...],
         *,
         command_id: str,
+        transaction_id: str,
         allowed_statuses: tuple[str, ...],
         operation: str,
         unknown_requires_idempotency: bool = False,
         evidence: list[dict[str, Any]] | None = None,
     ) -> OutboxCommit:
         started_at = time.monotonic()
-        transaction_id = uuid.uuid4().hex
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -908,6 +913,7 @@ class RuntimeStore:
             placeholders = ", ".join("?" for _ in allowed_statuses)
             retry_clause = (
                 " AND (status != 'unknown' OR retry_boundary = 'idempotent')"
+                " AND (status != 'failed' OR effect_type != 'github_reply' OR error_type = 'reconciled_no_effect')"
                 if unknown_requires_idempotency
                 else ""
             )
@@ -1840,7 +1846,7 @@ def _backfill_outbox_from_evidence(connection: sqlite3.Connection, *, revision: 
                 status,
                 attempts.get((effect_type, idempotency_key), 0),
                 retry_boundary_for(effect_type),
-                "external_error" if status == "failed" else None,
+                attempt.outbox_error_type,
                 reference,
             ),
         )

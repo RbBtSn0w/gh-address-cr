@@ -335,6 +335,44 @@ class OutboxOwnershipContractTest(unittest.TestCase):
 
         self.assertEqual(status, "succeeded")
 
+    def test_unconfirmed_failed_reply_cannot_be_executed_again_without_reconciliation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RuntimeStore(Path(tmp))
+            store.bootstrap(_session())
+            key = outbox_command_id("github_reply", REPLY_KEY)
+            command = {"command_id": key, "effect_type": "github_reply", "idempotency_key": REPLY_KEY,
+                       "operation_category": "github_reply", "retry_boundary": "reconcile_only"}
+            store.transact(lambda payload: None, operation="outbox_plan", outbox=[command])
+            store.mark_outbox_in_flight(key, owner_token="first")
+            store.record_outbox_result(key, status="failed", evidence=[], error_type="external_error", owner_token="first")
+            with self.assertRaises(PersistenceInvalidError):
+                store.mark_outbox_in_flight(key, owner_token="second")
+            store.record_outbox_result(key, status="failed", evidence=[], error_type="reconciled_no_effect")
+            store.mark_outbox_in_flight(key, owner_token="second")
+            self.assertEqual(store.load_outbox()[0]["attempt_count"], 2)
+
+    def test_legacy_retry_marker_uses_the_committed_attempt_transaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            session_path = workspace / "session.json"
+            ledger_path = workspace / "evidence.jsonl"
+            session_path.write_text(json.dumps(_session()), encoding="utf-8")
+            failed = _side_effect_record("github_reply", REPLY_KEY, "failed")
+            ledger_path.write_text(json.dumps(failed) + "\n", encoding="utf-8")
+            store = RuntimeStore(workspace)
+            store.open_or_migrate(session_path=session_path, ledger_path=ledger_path)
+            key = outbox_command_id("github_reply", REPLY_KEY)
+            self.assertIsNone(store.load_outbox()[0]["transaction_id"])
+            with self.assertRaises(PersistenceInvalidError):
+                store.mark_outbox_in_flight(key)
+            store.record_outbox_result(key, status="failed", evidence=[], error_type="reconciled_no_effect")
+            attempt = _side_effect_record("github_reply", REPLY_KEY, "in_flight")
+            store.mark_outbox_in_flight(key, owner_token="retry", evidence=[attempt])
+            with closing(sqlite3.connect(store.database_path)) as connection:
+                txn = connection.execute("SELECT transaction_id FROM evidence_events WHERE record_id = ?",
+                                         (attempt["record_id"],)).fetchone()[0]
+            self.assertEqual(store.load_outbox()[0]["transaction_id"], txn)
+
     def test_concurrent_publish_same_item_posts_once(self):
         from gh_address_cr.core import publisher
 

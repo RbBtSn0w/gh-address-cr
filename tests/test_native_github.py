@@ -44,6 +44,83 @@ class NativeGitHubClientTests(unittest.TestCase):
         self.assertNotIn("username", rows[0])
         self.assertTrue(all("mutation" not in " ".join(call).lower() for call in runner.calls))
 
+    def test_gate_requires_complete_thread_pages(self):
+        from gh_address_cr.core.gate import Gatekeeper
+        from gh_address_cr.github.client import GitHubClient
+        from gh_address_cr.github.errors import GitHubError
+
+        for pages in (
+            [{}],
+            [{"nodes": [], "pageInfo": {"hasNextPage": True}}],
+            [{"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "same"}}] * 2,
+            [{"nodes": [None], "pageInfo": {"hasNextPage": False}}],
+            [{"nodes": [], "pageInfo": {"hasNextPage": False}}],
+        ):
+            with self.subTest(pages=pages), tempfile.TemporaryDirectory() as state:
+                responses = iter(pages)
+
+                def run(cmd, responses=responses):
+                    if "user" in cmd:
+                        return completed(cmd, {"login": "viewer"})
+                    if any("reviews?" in arg for arg in cmd):
+                        return completed(cmd, [])
+                    connection = next(responses)
+                    return completed(cmd, {"data": {"repository": {"pullRequest": {"reviewThreads": connection}}}})
+
+                gate = Gatekeeper(github_client=GitHubClient(runner=run))
+                with patch.dict(os.environ, {"GH_ADDRESS_CR_STATE_DIR": state}):
+                    if pages == [{"nodes": [], "pageInfo": {"hasNextPage": False}}]:
+                        self.assertTrue(gate.run("owner/repo", "1", observed_stack_context={}).passed)
+                    else:
+                        with self.assertRaises(GitHubError) as error:
+                            gate.run("owner/repo", "1", observed_stack_context={})
+                        self.assertEqual(error.exception.reason_code, "GITHUB_INCOMPLETE_RESPONSE")
+
+    def test_incomplete_comment_history_cannot_prove_absence(self):
+        from gh_address_cr.github.client import GitHubClient
+        from gh_address_cr.github.errors import GitHubError
+
+        page = {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "same"}}
+        outer = {"nodes": [{"id": "T", "isResolved": False, "comments": page}], "pageInfo": {"hasNextPage": False}}
+        for continuation in ({}, page):
+            runner = RecordingRunner([completed([], {"login": "viewer"}),
+                                      completed([], {"data": {"repository": {"pullRequest": {"reviewThreads": outer}}}}),
+                                      completed([], {"data": {"node": {"comments": continuation}}})])
+            with self.subTest(continuation=continuation):
+                with self.assertRaises(GitHubError) as error:
+                    GitHubClient(runner=runner).list_threads("owner/repo", "1")
+                self.assertEqual(error.exception.reason_code, "GITHUB_INCOMPLETE_RESPONSE")
+
+    def test_initial_comment_connection_and_reply_identity_must_be_complete(self):
+        from gh_address_cr.github.client import GitHubClient
+        from gh_address_cr.github.errors import GitHubError
+
+        end = {"hasNextPage": False}
+        original = {"url": "https://github.test/original", "author": {"login": "reviewer"}}
+        incomplete_replies = [
+            {"author": {"login": "viewer"}, "url": url} for url in ("  ", 42, None)
+        ] + [
+            {"author": author, "url": "https://github.test/reply"} for author in (None, {"login": " "}, {"login": 42})
+        ]
+        incomplete_histories = [{"nodes": [original, reply], "pageInfo": end} for reply in incomplete_replies]
+        for connection in [None, [], {}, *incomplete_histories]:
+            with self.subTest(connection=connection):
+                node = {"id": "T", "isResolved": False}
+                if connection is not None:
+                    node["comments"] = connection
+                threads = {"nodes": [node], "pageInfo": end}
+                runner = RecordingRunner([completed([], {"login": "viewer"}), completed([], {
+                    "data": {"repository": {"pullRequest": {"reviewThreads": threads}}}
+                })])
+                if isinstance(connection, dict) and "nodes" in connection:
+                    row, = GitHubClient(runner=runner).list_threads("owner/repo", "1")
+                    self.assertFalse(row["viewer_reply_checked"])
+                    self.assertIsNone(row["viewer_reply_url"])
+                else:
+                    with self.assertRaises(GitHubError) as error:
+                        GitHubClient(runner=runner).list_threads("owner/repo", "1")
+                    self.assertEqual(error.exception.reason_code, "GITHUB_INCOMPLETE_RESPONSE")
+
     def test_default_runner_uses_central_measured_command_boundary(self):
 
         from gh_address_cr.github.client import GitHubClient

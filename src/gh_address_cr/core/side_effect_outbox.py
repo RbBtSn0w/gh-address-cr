@@ -24,7 +24,7 @@ _HELD: dict[tuple[str, str], tuple[ExecutionLock, str]] = {}
 
 
 @contextmanager
-def execution_guard(session: dict[str, Any], *, effect_type: str, idempotency_key: str) -> Iterator[None]:
+def execution_guard(session: dict[str, Any], *, effect_type: str, idempotency_key: str) -> Iterator[str]:
     """Hold the command's execution lock for the whole in_flight → external call → result span.
 
     The lock is what lets any other process tell a running command from one
@@ -40,9 +40,10 @@ def execution_guard(session: dict[str, Any], *, effect_type: str, idempotency_ke
     lock = try_acquire_execution_lock(workspace, command_id)
     if lock is None:
         raise side_effect_in_progress(session, effect_type=effect_type)
-    _HELD[key] = (lock, uuid.uuid4().hex)
+    owner_token = uuid.uuid4().hex
+    _HELD[key] = (lock, owner_token)
     try:
-        yield
+        yield owner_token
     finally:
         _HELD.pop(key, None)
         lock.release()
@@ -124,6 +125,13 @@ def side_effect_in_progress(session: dict[str, Any], *, effect_type: str) -> Wor
     )
 
 
+def reply_needs_reconciliation(command: dict[str, Any]) -> bool:
+    return command["effect_type"] == "github_reply" and (
+        command["status"] == "unknown"
+        or (command["status"] == "failed" and command.get("error_type") != "reconciled_no_effect")
+    )
+
+
 def _begin_attempt(
     session: dict[str, Any],
     store: RuntimeStore,
@@ -139,7 +147,7 @@ def _begin_attempt(
         # posted from a payload another writer has already superseded.
         _plan(session, store, attempt, command_id, guard_revision=True)
     elif not (
-        existing["status"] in {"planned", "failed"}
+        (existing["status"] in {"planned", "failed"} and not reply_needs_reconciliation(existing))
         or (existing["status"] == "unknown" and existing["retry_boundary"] == "idempotent")
     ):
         raise WorkflowError(
@@ -178,7 +186,7 @@ def _finish_attempt(
         status=attempt.status,
         evidence=records,
         external_result_reference=attempt.external_url,
-        error_type="external_error" if attempt.status == "failed" else None,
+        error_type=attempt.outbox_error_type,
         owner_token=owner_token,
     )
     _advance_token(session, result)
