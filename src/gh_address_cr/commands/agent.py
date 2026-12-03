@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from datetime import datetime
 
@@ -39,6 +38,7 @@ from gh_address_cr.core import (
 )
 from gh_address_cr.core import session as session_store
 from gh_address_cr.core.command_names import AGENT_SUBCOMMANDS, PUBLIC_COMMANDS
+from gh_address_cr.core.command_runner import run_cmd
 from gh_address_cr.core.errors import WorkflowError
 
 
@@ -314,16 +314,16 @@ def _changed_files_for_commit(
             message=f"{command_name} requires a commit-ish that does not start with '-'.",
         )
     commands = [
-        ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit],
-        ["git", "show", "--format=", "--name-only", commit],
+        ["git", "diff-tree", "--no-commit-id", "--name-only", "-z", "-r", commit, "--"],
+        ["git", "show", "--format=", "--name-only", "-z", commit, "--"],
     ]
     last_error = ""
     for command in commands:
-        result = subprocess.run(command, text=True, capture_output=True)
+        result = run_cmd(command, retries=1, timeout=15.0)
         if result.returncode != 0:
             last_error = result.stderr.strip() or result.stdout.strip()
             continue
-        files = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        files = [name for name in result.stdout.split("\0") if name]
         if files:
             return files
     raise WorkflowError(

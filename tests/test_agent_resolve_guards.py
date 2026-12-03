@@ -2,12 +2,34 @@
 
 import argparse
 import json
+import subprocess
+import tempfile
 import unittest
+from contextlib import chdir
+from pathlib import Path
 
-from gh_address_cr.commands.agent import _resolve_published_flag
+from gh_address_cr.commands.agent import _changed_files_for_commit, _resolve_published_flag
 from gh_address_cr.core.errors import WorkflowError
 from tests.helpers import PythonScriptTestCase
 from tests.test_control_plane_workflow import github_thread
+
+
+class CommitPathTests(unittest.TestCase):
+    def test_initial_and_later_commits_preserve_git_paths(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                               check=True, capture_output=True)
+
+            git("init", "-q")
+            git("config", "core.quotePath", "true")
+            name = "说明.md"
+            for content in ("initial", "updated"):
+                Path(name).write_text(content, encoding="utf-8")
+                git("add", "--", name)
+                git("commit", "-qm", content)
+                self.assertEqual(_changed_files_for_commit("HEAD"), [name])
 
 
 class ResolvePublishedFlagTest(unittest.TestCase):

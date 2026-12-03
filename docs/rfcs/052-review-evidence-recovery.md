@@ -33,7 +33,8 @@ OTel remain diagnostic outputs. Existing outbox and GitHub call telemetry
 cover the boundary without recording comment text, URLs or markers.
 Contract tests exercise invalid and empty pages, repeated cursors, a lost
 acknowledgement across invocations, a prior attributed reply, and normal crash
-recovery.
+recovery. Git path selection separately uses NUL-delimited names from both
+Git commands and is verified against a temporary repository.
 
 ### Reviewed failure boundaries
 

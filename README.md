@@ -156,7 +156,9 @@ After a lost acknowledgement it matches the authenticated viewer's reply and URL
 against the originally sent body, even if the local checkout has changed.
 An incomplete comment history cannot establish that the viewer never replied.
 A failure to start `gh` permits a retry. An unconfirmed write without a match returns `PUBLISH_RECONCILE_REQUIRED`. Existing unmarked replies can be
-attached with the item-scoped evidence command.
+attached with the item-scoped evidence command. When `agent resolve --commit`
+infers changed paths, both initial and subsequent commits support Unicode
+filenames regardless of Git's `core.quotePath` setting.
 
 Request-time `STACK_CONTEXT_INVALID` and known-stack
 `STACK_CONTEXT_UNAVAILABLE` rejections also record a session-scoped
