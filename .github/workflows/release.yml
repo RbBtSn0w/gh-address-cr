@@ -21,7 +21,7 @@ permissions:
   actions: read
   contents: read
 env:
-  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: https://telemetry-gateway-development.hamiltonsnow.workers.dev/v1/traces
+  DISABLE_TELEMETRY: "1"
 concurrency:
   group: release-main
   cancel-in-progress: false
