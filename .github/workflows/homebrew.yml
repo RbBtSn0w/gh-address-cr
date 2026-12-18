@@ -54,7 +54,7 @@ env:
   EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
   PACKAGE_VERSION: ${{ inputs.version }}
   BOTTLE_REBUILD: ${{ inputs.rebuild }}
-  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: https://telemetry-gateway-development.hamiltonsnow.workers.dev/v1/traces
+  DISABLE_TELEMETRY: "1"
   HOMEBREW_NO_AUTO_UPDATE: "1"
 
 jobs:
