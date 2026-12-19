@@ -97,3 +97,31 @@ test matrices remain independent; the contract environment selects npm 12 explic
 No publishing credentials, OIDC grant or private upstream checkout is needed.
 A green check is evidence only when its log shows the applicable commands and
 release tests ran; source/CI success does not prove channel delivery.
+
+## Post-Release Website Sync
+
+`website/` deploys independently via Cloudflare Pages Git Integration (`main` with
+the `website/**` path filter) and is intentionally excluded from
+`.github/release-train.json` so `.github/workflows/release.yml` stays
+credential-isolated from Cloudflare. Channel recovery for the four release-train
+targets continues to use `.github/workflows/release.yml` (`operation=recover`),
+`.github/workflows/homebrew.yml`, and `.github/workflows/plugin-marketplace.yml`.
+
+After a release completes (or whenever install commands, supported Python
+versions, or brand copy change):
+
+1. Compare `website/` copy and install commands against root `README.md` and
+   `skill/` (following the pre-publish checklist in `website/README.md`).
+2. If updates are needed, ship a `website/**` PR to `main` so Cloudflare Pages
+   publishes the updated `website/public/` output.
+3. Verify both `https://gh-address-cr.rbbtsn0w.me/` and
+   `https://gh-address-cr.rbbtsn0w.me/zh/` over HTTPS (install commands,
+   external links, and layout).
+
+## Weekly `submit-feedback` Triage
+
+`.github/workflows/feedback-triage.yml` automatically labels incoming
+`[AI Feedback]` issues (`ai-feedback`, `cat:<category>`, and `current-release` or
+`stale-version`). Review open `ai-feedback` issues weekly before the Friday
+07:00 UTC release train and close resolved items via PR `Closes #N` so
+`submit-feedback` cooldown and fingerprint deduplication stay accurate.

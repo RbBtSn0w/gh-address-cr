@@ -8,6 +8,7 @@ from typing import Any
 from gh_address_cr.commands.common import write_json_summary
 from gh_address_cr.core import session as session_store
 from gh_address_cr.core.command_runner import run_cmd
+from gh_address_cr.core.workflow import runtime_compatibility
 from gh_address_cr.github.diagnostics import classify_github_failure
 
 # Bound the `gh` network probes the doctor runs; a wedged CLI should not hang the check.
@@ -72,6 +73,35 @@ def handle_doctor_command(args: argparse.Namespace) -> int:
                 detail="Repository access check requires GitHub CLI `gh`.",
             )
         )
+
+    git_path = shutil.which("git")
+    checks.append(_doctor_check("git_available", bool(git_path), detail=git_path or "Git CLI `git` not found on PATH."))
+
+    compat = runtime_compatibility()
+    compat_passed = compat.get("status") == "compatible"
+    compat_detail = (
+        f"runtime {compat.get('runtime_version')} >= {compat.get('minimum_runtime_version')} "
+        f"(protocol {compat.get('protocol_version')}, skill {compat.get('skill_contract_version')})"
+        if compat_passed
+        else str(compat.get("message") or compat.get("reason_code") or "Runtime compatibility check failed.")
+    )
+    compat_diagnostics = (
+        None
+        if compat_passed
+        else {
+            "reason_code": compat.get("reason_code"),
+            **({"remediation": compat["remediation"]} if compat.get("remediation") else {}),
+            **({"details": compat["diagnostics"]} if compat.get("diagnostics") else {}),
+        }
+    )
+    checks.append(
+        _doctor_check(
+            "runtime_compatibility",
+            compat_passed,
+            detail=compat_detail,
+            diagnostics=compat_diagnostics,
+        )
+    )
 
     try:
         checks.append(_doctor_writable_dir_check("state_dir", session_store.state_dir()))

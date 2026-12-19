@@ -34,11 +34,16 @@ gh-address-cr address <owner/repo> <pr_number> --lean
 If the PR number is unknown, run
 `gh-address-cr active-pr [--repo <owner/repo>] [--head <branch>]`.
 
-Compose a review producer only when the user explicitly names or supplies one:
+Compose a review producer only when the user explicitly names or supplies one
+(using your host's skill/slash syntax or natural language, e.g. Antigravity,
+Claude Code, or Codex):
 
 ```text
-Use $gh-address-cr review PR #123 with $engineering:code-review as the findings producer.
+Use gh-address-cr to review PR #123 with your code-review producer as the findings source.
 ```
+
+In Codex, `$gh-address-cr` / `$engineering:code-review` syntax also works
+(`Use $gh-address-cr review PR #123 with $engineering:code-review as the findings producer.`).
 
 Require a JSON array with `title`, `body`, `path`, and `line`; use `[]` when
 clean. Do not ingest narrative Markdown. Read
@@ -69,6 +74,20 @@ payload.
 - Protocol compatibility: inspect `gh-address-cr adapter check-runtime`
 - Current public contract: runtime `3.16.0`, protocol `1.1`, skill contract
   `1.1`, and `dispatch-receipt.v2`
+
+Resolve the runtime explicitly in this order (no silent fallbacks):
+
+1. **Local runtime**: if `gh-address-cr` (or `python3 -m gh_address_cr`) is on
+   `PATH` and `gh-address-cr adapter check-runtime` passes against
+   `runtime-requirements.json`, use it directly.
+2. **Ephemeral `uvx` runtime**: otherwise, if `uvx` is on `PATH`, pin
+   `GH_ADDRESS_CR_STATE_DIR` to a persistent writable directory first, then
+   invoke `uvx --from "gh-address-cr>=3.16.0" gh-address-cr ...` (and verify
+   with `adapter check-runtime`) so ephemeral environments share session state.
+3. **Fail fast**: if neither is available or the version/protocol check fails,
+   stop before any session mutation and instruct the user to install or upgrade
+   via `pipx install gh-address-cr`, `uv tool install gh-address-cr`, or
+   `brew tap RbBtSn0w/tap && brew install gh-address-cr`.
 
 If the runtime or required version is unavailable, fail before session
 mutation. Do not copy runtime state-machine logic into the skill.
@@ -190,8 +209,10 @@ export GH_ADDRESS_CR_CONVERSATION_ID="<stable-session-id>"
 If your host does not already export `AI_AGENT`, you may declare the calling
 agent once per session so telemetry can attribute runs to it. Claude Code already
 sets it, in its own `claude-code_<version>_agent` form, which the runtime also
-understands. Gemini CLI and Codex are recognised without it from the variables
-they set on shell commands, but only by name; set `AI_AGENT` to record a version. Use the `name@version` convention with the host's real name and
+understands. Antigravity, Gemini CLI, and Codex are recognised without it from the
+variables they set on shell commands, but only by name; set `AI_AGENT` to record
+a version (for example `antigravity@<version>` or `codex@<version>`). Use the
+`name@version` convention with the host's real name and
 version; the name must be lowercase letters, digits and hyphens (for example
 `codex`, not `Codex CLI`). Skip it if you do not know the host version. An
 unusable name drops the whole identity and an unusable version drops only the

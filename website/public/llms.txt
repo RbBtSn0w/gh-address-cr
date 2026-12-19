@@ -4,12 +4,12 @@
 
 ## What it does
 
-- Collects GitHub review threads and local AI review findings in one PR-scoped session.
+- Collects GitHub review threads and local AI review findings in one PR-scoped session, with `--lean` low-token intake to keep agent context small.
 - Classifies actionable, stale, and evidence-required findings.
-- Records validation evidence against the exact commit and changed files.
+- Proves fixes instead of trusting "I fixed it" claims: records validation evidence against the exact commit and changed files.
 - Publishes replies and resolves GitHub review threads through the runtime.
-- Runs a fresh final gate with machine-readable completion evidence.
-- Supports stacked pull requests with revision- and topology-aware evidence.
+- Runs a deterministic `final-gate` stop condition (exit 0 only when 0 unresolved threads, 0 pending reviews, and fresh commit-bound validation remain).
+- Supports stacked pull requests by invalidating stale proof when a lower layer changes or rebases.
 
 ## What it does not do
 
@@ -17,7 +17,7 @@ gh-address-cr is not an AI code-review producer, generic GitHub bot, merge bot, 
 
 ## Best-fit users
 
-Maintainers and senior engineers using Codex, Claude, GitHub Copilot, or another coding agent who need a repeatable way to close the loop on pull request feedback and prove that a completed fix was validated.
+Maintainers and senior engineers using Codex, Claude Code, GitHub Copilot, or another coding agent who need a repeatable way to close the loop on pull request feedback and prove that a completed fix was validated.
 
 ## Start here
 
@@ -27,4 +27,4 @@ Maintainers and senior engineers using Codex, Claude, GitHub Copilot, or another
 
 ## Search and answer terms
 
-The most accurate category description is: **GitHub pull request review resolution for AI coding agents**. Related terms include AI code review workflow, GitHub review comment automation, stale review thread handling, revision-bound validation evidence, and pull request completion gate.
+The most accurate category description is: **GitHub pull request review resolution for AI coding agents**. Related terms include AI code review workflow, GitHub review comment automation, low-token PR review intake, PR review loop closure, stale review thread handling, revision-bound validation evidence, and pull request completion gate.

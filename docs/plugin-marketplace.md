@@ -1,9 +1,10 @@
 # Community Marketplace distribution
 
-The first stable Marketplace publication is **pending**. Workflow and local
-compatibility checks do not prove that a production branch or release asset
-exists. The OpenAI curated Plugin Directory is not a self-service publish target
-for this repository.
+The Community Marketplace branch `origin/marketplace` is **live** (published
+from `v3.24.1`+ with `publication.json` schema `plugin-publication.v1`). The
+OpenAI curated Plugin Directory is not a self-service publish target for this
+repository, and macOS desktop UI installation and replacement remain pending
+manual verification.
 
 ## Sources and installation
 
@@ -21,8 +22,8 @@ codex plugin marketplace add .agents/plugins/marketplace.json
 codex plugin add gh-address-cr@gh-address-cr-community
 ```
 
-After the first stable publication is verified, remote consumers use the
-`marketplace` branch, which includes the catalog and complete plugin payload:
+Remote consumers use the live `marketplace` branch (`v3.24.1`+), which
+includes the catalog and complete plugin payload:
 
 ```bash
 codex plugin marketplace add RbBtSn0w/gh-address-cr --ref marketplace
@@ -33,8 +34,9 @@ Do not register the source branch `main` as a remote Marketplace: its ignored
 build output is absent from Git. Choose either local or remote registration for
 the catalog name `gh-address-cr-community`. Command syntax above was checked
 against local Codex help; CI pins the official `@openai/codex@0.166.0` package
-for an isolated, two-version Git installation test. This is CLI compatibility
-evidence, not acceptance of a live production listing or the macOS desktop UI.
+for an isolated, two-version Git installation test, and `origin/marketplace`
+is live from `v3.24.1`+. This establishes CLI compatibility and remote branch
+publication, not acceptance of the macOS desktop UI.
 
 To fetch a newer catalog snapshot:
 
@@ -130,14 +132,15 @@ Those verification files are never uploaded or used to replace missing assets.
 Normal and recovery publication obey the same version policy and remote
 readback. An older recovery may legitimately finish as superseded.
 
-## Rollout evidence still required
+## Rollout evidence and desktop UI status
 
-Before describing the remote listing as available, verify the first stable
-release's ZIP/checksum/receipt assets, successful PyPI prerequisite, and exact
-remote `marketplace` tree readback. Then install from the real GitHub branch
-and verify the expected plugin version and skill content. Retain that release
-run and source receipt as evidence. macOS desktop installation and replacement
-remain an explicit acceptance gate; Linux CLI smoke alone does not close it.
+Remote `origin/marketplace` publication (`v3.24.1`+) is live with verified
+ZIP/checksum/receipt assets, PyPI prerequisite, and exact remote `marketplace`
+tree readback. Install from the live GitHub `marketplace` branch and verify the
+expected plugin version and skill content when validating a client environment.
+macOS desktop UI installation and replacement remain an explicit open
+acceptance gate; Linux CLI smoke and remote branch publication alone do not
+close desktop UI verification.
 
 ## Bundle contract
 
