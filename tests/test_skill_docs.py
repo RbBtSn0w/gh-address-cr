@@ -104,8 +104,8 @@ class SkillDocumentationContractTest(unittest.TestCase):
         self.assertEqual(
             text,
             'interface:\n'
-            '  display_name: "GH Address CR"\n'
-            '  short_description: "Resolve GitHub PR review feedback safely"\n'
+            '  display_name: "GitHub PR Review Resolver"\n'
+            '  short_description: "Fix, reply to, and verify GitHub PR review comments"\n'
             '  default_prompt: "Use $gh-address-cr to handle this pull request through the runtime CLI and verify completion with final-gate."\n',
         )
 

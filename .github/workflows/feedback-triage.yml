@@ -1,0 +1,115 @@
+name: Feedback Triage
+
+on:
+  issues:
+    types: [opened, reopened]
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  triage:
+    if: startsWith(github.event.issue.title, '[AI Feedback]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Triage AI feedback issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const title = issue.title || '';
+            const body = issue.body || '';
+
+            if (!title.startsWith('[AI Feedback]')) {
+              core.info('Skipping: title does not start with [AI Feedback].');
+              return;
+            }
+            if (!/gh-address-cr-feedback-fingerprint:\s*[0-9a-f]{64}/.test(body)) {
+              core.info('Skipping: missing gh-address-cr-feedback-fingerprint marker.');
+              return;
+            }
+
+            const labelsToAdd = ['ai-feedback'];
+
+            const validCategories = new Set([
+              'workflow-gap',
+              'tooling-bug',
+              'docs-gap',
+              'integration-gap',
+              'other',
+            ]);
+
+            const categorySectionMatch = body.match(
+              /^##\s+Category\s*\r?\n([\s\S]*?)(?=\r?\n##\s+|(?![\s\S]))/m
+            );
+            if (categorySectionMatch) {
+              const catLineMatch = categorySectionMatch[1].match(/^\s*-\s*([a-z0-9-]+)\b/m);
+              if (catLineMatch && validCategories.has(catLineMatch[1])) {
+                labelsToAdd.push(`cat:${catLineMatch[1]}`);
+              }
+            }
+
+            const diagSectionMatch = body.match(
+              /^##\s+Technical Diagnostics\s*\r?\n([\s\S]*?)(?=\r?\n##\s+|(?![\s\S]))/m
+            );
+            let reportedVersion = null;
+            if (diagSectionMatch) {
+              const verMatch = diagSectionMatch[1].match(
+                /^\s*-\s*Skill version:\s*`?v?([0-9]+\.[0-9]+\.[0-9]+[^\s`]*)`?/im
+              );
+              if (verMatch) {
+                reportedVersion = verMatch[1].trim();
+              }
+            }
+
+            let versionLabel = null;
+            if (reportedVersion) {
+              try {
+                const { data: latestRelease } = await github.rest.repos.getLatestRelease({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                });
+                const latestVersion = (latestRelease.tag_name || '').replace(/^v/i, '').trim();
+                if (latestVersion) {
+                  versionLabel =
+                    reportedVersion === latestVersion ? 'current-release' : 'stale-version';
+                  labelsToAdd.push(versionLabel);
+                }
+              } catch (error) {
+                if (error.status === 404) {
+                  core.info('No published GitHub release found; skipping version label.');
+                } else {
+                  throw error;
+                }
+              }
+            }
+
+            const existingLabels = new Set((issue.labels || []).map((label) => label.name));
+            if (versionLabel === 'current-release' && existingLabels.has('stale-version')) {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                name: 'stale-version',
+              });
+            } else if (versionLabel === 'stale-version' && existingLabels.has('current-release')) {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                name: 'current-release',
+              });
+            }
+
+            const missingLabels = labelsToAdd.filter((label) => !existingLabels.has(label));
+            if (missingLabels.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: missingLabels,
+              });
+            }
+            core.info(`Triaged #${issue.number}: added=${JSON.stringify(missingLabels)}`);

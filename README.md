@@ -1,61 +1,67 @@
 # gh-address-cr
 
-Auditable pull request review-resolution workflow for AI coding agents.
+GitHub pull request review resolution for AI coding agents.
 
-`gh-address-cr` is a deterministic CLI runtime plus a thin Codex skill/plugin
-adapter. It coordinates GitHub review threads, local AI review findings,
-evidence, replies, resolves, and final-gate proof in one PR-scoped session.
+**Stop trusting "I fixed it." Prove every PR review is resolved.**
 
-It is not a code-review producer and not a generic GitHub bot. The runtime owns
-state and side effects; agents return structured evidence and the runtime
-publishes GitHub replies/resolves.
+AI coding agents love saying *"I've addressed all review comments"* while leaving
+GitHub threads unresolved, replies unposted, or fixes untested on the latest
+commit. `gh-address-cr` is the deterministic verification and proof layer between
+an agent's claim and a merge-ready pull request:
 
-Project architecture governance lives in `AGENTS.md`.
-The installed skill contract remains `skill/SKILL.md`.
+- **Reply + Resolve proof:** Every GitHub review thread that requires runtime
+  reply evidence gets a durable reply from your authenticated login and is
+  resolved through the runtime—never left half-handled (historically resolved
+  threads without a runtime reply expectation remain non-blocking).
+- **`--lean` low-token intake:** Strips noisy GraphQL/REST metadata so your
+  agent spends context fixing code instead of parsing raw GitHub payloads.
+- **`final-gate` stop condition:** Ends endless review loops with a
+  deterministic exit `0` only when 0 unresolved threads, 0 pending reviews, and
+  fresh commit-bound test proof remain.
 
 ## 60-second quickstart
 
-Install the runtime:
+Install the runtime CLI (choose one):
 
 ```bash
 pipx install gh-address-cr
+# or
+uv tool install gh-address-cr
+# or on macOS / Linux via Homebrew
+brew tap RbBtSn0w/tap && brew install gh-address-cr
+```
+
+Verify the CLI:
+
+```bash
 gh-address-cr --help
 gh-address-cr agent manifest
 ```
 
-Install the Codex/agent skill adapter:
+Or try it ephemerally via `uvx` without installing globally (keep the
+`uvx --from ...` prefix for subsequent commands):
+
+```bash
+uvx --from "gh-address-cr>=3.16.0" gh-address-cr --help
+uvx --from "gh-address-cr>=3.16.0" gh-address-cr agent manifest
+```
+
+Install the skill adapter for your coding agent (Codex, Claude Code, Antigravity, etc.):
 
 ```bash
 npx skills add https://github.com/RbBtSn0w/gh-address-cr --skill skill
 npx skills check
 ```
 
-The community Marketplace release lane is implemented; the first stable
-publication is still pending. After that rollout gate passes, install from the
-**`marketplace` branch**, which contains the generated payload (not `main`):
+Or install the Codex plugin from the live **`marketplace`** branch:
 
 ```bash
 codex plugin marketplace add RbBtSn0w/gh-address-cr --ref marketplace
 codex plugin add gh-address-cr@gh-address-cr-community
 ```
 
-For local development, build the payload and register the checkout's catalog:
-
-```bash
-scripts/dev_setup.sh
-source .venv/bin/activate
-python3 scripts/build_plugin_payload.py --output dist/plugin/gh-address-cr
-codex plugin marketplace add .agents/plugins/marketplace.json
-codex plugin add gh-address-cr@gh-address-cr-community
-```
-
-Choose one source for the `gh-address-cr-community` catalog. Refreshing a Git
-catalog uses `codex plugin marketplace upgrade gh-address-cr-community`; this
-does not promise to update an already installed plugin. See
-[Marketplace distribution and recovery](docs/plugin-marketplace.md) for the
-installed-plugin refresh procedure, compatibility evidence, and rollout gates.
-The plugin supplies the skill adapter; install/update the Python runtime
-separately.
+See [Marketplace distribution and recovery](docs/plugin-marketplace.md) for
+refreshing an installed plugin or troubleshooting.
 
 ## When to use it
 
@@ -76,25 +82,80 @@ Do not use it as:
 ## First PR walkthrough
 
 ```bash
-gh-address-cr active-pr --repo owner/repo
-gh-address-cr review owner/repo 123
-gh-address-cr address owner/repo 123 --lean
-gh-address-cr agent publish owner/repo 123
-gh-address-cr final-gate owner/repo 123
+gh-address-cr active-pr --repo owner/repo          # Detect the active PR for the current branch
+gh-address-cr review owner/repo 123                # Start a PR-scoped review-resolution session
+gh-address-cr address owner/repo 123 --lean        # Compact, token-saving intake of open threads and findings
+gh-address-cr agent publish owner/repo 123         # Post verified replies and resolve threads on GitHub
+gh-address-cr final-gate owner/repo 123            # Verify 0 unresolved threads, 0 pending reviews, and fresh test proof
 ```
 
-GitHub stacked pull requests (generally available since 2026-10-06) are
-supported as an additive workflow. On hosts without the feature (for example an
-older GitHub Enterprise Server) stack context is reported as unavailable. Normal commands remain scoped to the selected PR layer and report
-`stack_context`; use `final-gate owner/repo 123 --stack` only for a fresh
-bottom-up gate through that PR. `gh-address-cr` does not create, checkout,
-rebase, push, modify, queue, merge, or unstack a stack; use GitHub's `gh stack`
+## Stacked pull requests
+
+GitHub stacked pull requests are supported as an additive workflow. Fix
+feedback on the owning PR layer; if a lower layer changes or rebases, stale
+proof is automatically invalidated before merge. `gh-address-cr` does not
+create, rebase, push, queue, merge, or unstack a stack—use GitHub's `gh stack`
 workflow for stack management.
 
-Feedback is fixed on the owning member branch, never on whichever upper branch
-happens to be checked out. A separately authorized stack-management workflow
-may then cascade the change upward; after it pushes rewritten members, discard
-old ActionRequests and obtain fresh revision-bound evidence before publishing.
+```bash
+gh-address-cr address owner/repo 101 --lean        # Handle feedback on the owning PR layer
+gh-address-cr final-gate owner/repo 101            # Verify that individual layer
+gh-address-cr final-gate owner/repo 103 --stack    # Bottom-up aggregate proof through PR 103
+```
+
+## Troubleshooting and opt-out
+
+- **Sandboxed agent runtimes:** Set `GH_ADDRESS_CR_STATE_DIR` to a writable
+  directory and reuse it for the full PR session (`review`, `address`, `agent`,
+  and `final-gate`):
+
+  ```bash
+  export GH_ADDRESS_CR_STATE_DIR="/path/to/writable/gh-address-cr-state"
+  ```
+
+- **Telemetry opt-out:** Anonymous process-level OpenTelemetry tracing is
+  fail-open and never blocks commands. Disable it at any time with:
+
+  ```bash
+  export DISABLE_TELEMETRY=1
+  # or
+  export DO_NOT_TRACK=1
+  ```
+
+---
+
+## Runtime Internals & Telemetry
+
+> Everything below this line documents internal runtime contracts, contributor
+> governance (`AGENTS.md`, `skill/SKILL.md`), and telemetry specifications.
+
+### Local Codex Marketplace development setup
+
+For local development, build the payload and register the checkout's catalog:
+
+```bash
+scripts/dev_setup.sh
+source .venv/bin/activate
+python3 scripts/build_plugin_payload.py --output dist/plugin/gh-address-cr
+codex plugin marketplace add .agents/plugins/marketplace.json
+codex plugin add gh-address-cr@gh-address-cr-community
+```
+
+Choose one source for the `gh-address-cr-community` catalog. Refreshing a Git
+catalog uses `codex plugin marketplace upgrade gh-address-cr-community`; this
+does not promise to update an already installed plugin. The plugin supplies the
+skill adapter; install/update the Python runtime separately.
+
+### Stacked-PR revision binding and session details
+
+On hosts without stacked PRs (for example an older GitHub Enterprise Server),
+stack context is reported as unavailable. Normal commands remain scoped to the
+selected PR layer and report `stack_context`; use `final-gate owner/repo 123
+--stack` only for a fresh bottom-up gate through that PR.
+
+A separately authorized stack-management workflow may cascade changes upward;
+after it pushes rewritten members, discard old ActionRequests and obtain fresh
+revision-bound evidence before publishing.
 
 Stacked-member requests and validation evidence are bound to the validated
 content of the member (`revision_binding.v2`, keyed by the head commit's tree,
@@ -118,7 +179,7 @@ remaining members when a lower one merges, refresh every affected member;
 revalidate only the members whose content changed before publishing again. Stack merge remains an
 atomic, contiguous, bottom-up GitHub operation.
 
-### Sandbox-safe session state
+### Sandbox-safe session state and persistence
 
 PR-scoped commands persist their session, evidence, and final-gate artifacts in
 one state directory. In a restricted agent runtime, choose a writable directory
@@ -195,7 +256,7 @@ Completion means the latest final gate reports:
 
 A zero unresolved-thread count alone is not sufficient.
 
-## OpenTelemetry traces
+### OpenTelemetry traces (`otel-tracing.v2`)
 
 `otel-tracing.v2` is the versioned public behavior and architecture boundary
 for process tracing.

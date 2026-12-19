@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -996,7 +997,86 @@ else:
         self.assertEqual(summary["reason_code"], "DOCTOR_PASSED")
         self.assertEqual(summary["repo"], self.repo)
         self.assertEqual(summary["pr_number"], self.pr)
-        self.assertEqual({check["name"] for check in summary["checks"]}, {"gh_available", "gh_auth", "gh_viewer", "repo_access", "state_dir", "workspace_dir"})
+        checks_by_name = {check["name"]: check for check in summary["checks"]}
+        self.assertEqual(
+            set(checks_by_name),
+            {
+                "gh_available",
+                "gh_auth",
+                "gh_viewer",
+                "repo_access",
+                "git_available",
+                "runtime_compatibility",
+                "state_dir",
+                "workspace_dir",
+            },
+        )
+        self.assertIn("protocol 1.1, skill 1.1", checks_by_name["runtime_compatibility"]["detail"])
+
+    def test_cli_doctor_reports_missing_git_and_incompatible_runtime(self):
+        from gh_address_cr.commands.doctor import handle_doctor_command
+
+        gh = self.bin_dir / "gh"
+        gh.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env python3",
+                    "import json",
+                    "import sys",
+                    "args = sys.argv[1:]",
+                    "if args[:2] == ['auth', 'status']:",
+                    "    raise SystemExit(0)",
+                    "if args[:2] == ['api', 'user']:",
+                    "    print(json.dumps({'login': 'agent-login'}))",
+                    "    raise SystemExit(0)",
+                    "if args[:2] == ['repo', 'view']:",
+                    "    print(json.dumps({'nameWithOwner': args[2]}))",
+                    "    raise SystemExit(0)",
+                    "raise SystemExit(f'unhandled gh args: {args}')",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        gh.chmod(0o755)
+
+        def fake_which(cmd):
+            if cmd == "gh":
+                return str(gh)
+            if cmd == "git":
+                return None
+            return None
+
+        incompatible = {
+            "status": "incompatible",
+            "reason_code": "RUNTIME_VERSION_INCOMPATIBLE",
+            "message": "Runtime 3.15.0 is older than the required 3.16.0 baseline.",
+            "remediation": {"summary": "Upgrade gh-address-cr", "command": "gh-address-cr adapter check-runtime"},
+        }
+        stdout = io.StringIO()
+        args = type("Args", (), {"repo": self.repo, "pr_number": self.pr})()
+        with (
+            patch.dict(os.environ, self.env),
+            patch("gh_address_cr.commands.doctor.shutil.which", side_effect=fake_which),
+            patch("gh_address_cr.commands.doctor.runtime_compatibility", return_value=incompatible),
+            contextlib.redirect_stdout(stdout),
+        ):
+            exit_code = handle_doctor_command(args)
+
+        self.assertEqual(exit_code, 5)
+        summary = json.loads(stdout.getvalue())
+        self.assertEqual(summary["status"], "FAILED")
+        self.assertEqual(summary["reason_code"], "DOCTOR_FAILED")
+        checks_by_name = {check["name"]: check for check in summary["checks"]}
+        self.assertEqual(checks_by_name["gh_auth"]["status"], "passed")
+        self.assertEqual(checks_by_name["gh_viewer"]["status"], "passed")
+        self.assertEqual(checks_by_name["repo_access"]["status"], "passed")
+        self.assertEqual(checks_by_name["git_available"]["status"], "failed")
+        self.assertEqual(checks_by_name["runtime_compatibility"]["status"], "failed")
+        self.assertEqual(
+            checks_by_name["runtime_compatibility"]["diagnostics"]["reason_code"],
+            "RUNTIME_VERSION_INCOMPATIBLE",
+        )
 
     def test_cli_doctor_help_prints_usage_without_running_checks(self):
         result = self.run_cmd([sys.executable, str(CLI_PY), "doctor", "--help"])
