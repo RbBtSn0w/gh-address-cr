@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -996,8 +997,9 @@ else:
         self.assertEqual(summary["reason_code"], "DOCTOR_PASSED")
         self.assertEqual(summary["repo"], self.repo)
         self.assertEqual(summary["pr_number"], self.pr)
+        checks_by_name = {check["name"]: check for check in summary["checks"]}
         self.assertEqual(
-            {check["name"] for check in summary["checks"]},
+            set(checks_by_name),
             {
                 "gh_available",
                 "gh_auth",
@@ -1009,6 +1011,7 @@ else:
                 "workspace_dir",
             },
         )
+        self.assertIn("protocol 1.1, skill 1.1", checks_by_name["runtime_compatibility"]["detail"])
 
     def test_cli_doctor_reports_missing_git_and_incompatible_runtime(self):
         from gh_address_cr.commands.doctor import handle_doctor_command
@@ -1053,6 +1056,7 @@ else:
         stdout = io.StringIO()
         args = type("Args", (), {"repo": self.repo, "pr_number": self.pr})()
         with (
+            patch.dict(os.environ, self.env),
             patch("gh_address_cr.commands.doctor.shutil.which", side_effect=fake_which),
             patch("gh_address_cr.commands.doctor.runtime_compatibility", return_value=incompatible),
             contextlib.redirect_stdout(stdout),
@@ -1064,6 +1068,9 @@ else:
         self.assertEqual(summary["status"], "FAILED")
         self.assertEqual(summary["reason_code"], "DOCTOR_FAILED")
         checks_by_name = {check["name"]: check for check in summary["checks"]}
+        self.assertEqual(checks_by_name["gh_auth"]["status"], "passed")
+        self.assertEqual(checks_by_name["gh_viewer"]["status"], "passed")
+        self.assertEqual(checks_by_name["repo_access"]["status"], "passed")
         self.assertEqual(checks_by_name["git_available"]["status"], "failed")
         self.assertEqual(checks_by_name["runtime_compatibility"]["status"], "failed")
         self.assertEqual(

@@ -9,9 +9,10 @@ GitHub threads unresolved, replies unposted, or fixes untested on the latest
 commit. `gh-address-cr` is the deterministic verification and proof layer between
 an agent's claim and a merge-ready pull request:
 
-- **Reply + Resolve proof:** Every GitHub review thread gets a durable reply
-  from your authenticated login and is resolved through the runtime—never left
-  half-handled.
+- **Reply + Resolve proof:** Every GitHub review thread that requires runtime
+  reply evidence gets a durable reply from your authenticated login and is
+  resolved through the runtime—never left half-handled (historically resolved
+  threads without a runtime reply expectation remain non-blocking).
 - **`--lean` low-token intake:** Strips noisy GraphQL/REST metadata so your
   agent spends context fixing code instead of parsing raw GitHub payloads.
 - **`final-gate` stop condition:** Ends endless review loops with a
@@ -26,8 +27,6 @@ Install the runtime CLI (choose one):
 pipx install gh-address-cr
 # or
 uv tool install gh-address-cr
-# or try without installing globally
-uvx --from "gh-address-cr>=3.16.0" gh-address-cr --help
 # or on macOS / Linux via Homebrew
 brew tap RbBtSn0w/tap && brew install gh-address-cr
 ```
@@ -37,6 +36,14 @@ Verify the CLI:
 ```bash
 gh-address-cr --help
 gh-address-cr agent manifest
+```
+
+Or try it ephemerally via `uvx` without installing globally (keep the
+`uvx --from ...` prefix for subsequent commands):
+
+```bash
+uvx --from "gh-address-cr>=3.16.0" gh-address-cr --help
+uvx --from "gh-address-cr>=3.16.0" gh-address-cr agent manifest
 ```
 
 Install the skill adapter for your coding agent (Codex, Claude Code, Antigravity, etc.):

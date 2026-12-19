@@ -27,12 +27,14 @@ Upload remains available only as an emergency/manual fallback.
 - Add a new use case only when the runtime or packaged skill supports it; do
   not add customer logos, outcome metrics, or compatibility claims without
   evidence.
-- Review search queries and GitHub referral clicks monthly. Measurement uses
+- Review referrer host data (such as search engine hosts and referrals from
+  `github.com`) monthly; outbound site-to-GitHub clicks are not reported by
+  Cloudflare Web Analytics unless separately instrumented. Measurement uses
   **Cloudflare Pages Automatic Web Analytics** on `gh-address-cr.rbbtsn0w.me`
   via same-origin `/cdn-cgi/rum` cookieless RUM (no cookies, no PII, and no
-  third-party tracker scripts or tokens in the repository). `public/_headers`
-  keeps `connect-src 'self'` for `/cdn-cgi/rum` while preserving the strict
-  `script-src` CSP.
+  third-party tracker tokens in the repository). `public/_headers` allows
+  `https://static.cloudflareinsights.com` in `script-src` for the automatic
+  beacon and keeps `connect-src 'self'` for `/cdn-cgi/rum`.
 - After changing copy, update `public/sitemap.xml` only when new indexable URLs
   are introduced. Keep the homepage canonical URL and `llms.txt` links in sync.
 

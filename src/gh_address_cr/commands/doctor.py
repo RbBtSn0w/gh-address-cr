@@ -81,7 +81,7 @@ def handle_doctor_command(args: argparse.Namespace) -> int:
     compat_passed = compat.get("status") == "compatible"
     compat_detail = (
         f"runtime {compat.get('runtime_version')} >= {compat.get('minimum_runtime_version')} "
-        f"(protocol {compat.get('protocol_version')}, skill {compat.get('skill_contract_version')})"
+        f"(protocol {compat.get('required_protocol_version')}, skill {compat.get('required_skill_contract_version')})"
         if compat_passed
         else str(compat.get("message") or compat.get("reason_code") or "Runtime compatibility check failed.")
     )

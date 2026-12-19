@@ -77,9 +77,12 @@ payload.
 
 Resolve the runtime explicitly in this order (no silent fallbacks):
 
-1. **Local runtime**: if `gh-address-cr` (or `python3 -m gh_address_cr`) is on
-   `PATH` and `gh-address-cr adapter check-runtime` passes against
-   `runtime-requirements.json`, use it directly.
+1. **Local runtime**: if `gh-address-cr` is on `PATH` and
+   `gh-address-cr adapter check-runtime` passes against
+   `runtime-requirements.json`, use it directly. Otherwise, if
+   `python3 -m gh_address_cr` works and
+   `python3 -m gh_address_cr adapter check-runtime` passes, use
+   `python3 -m gh_address_cr` for subsequent commands.
 2. **Ephemeral `uvx` runtime**: otherwise, if `uvx` is on `PATH`, pin
    `GH_ADDRESS_CR_STATE_DIR` to a persistent writable directory first, then
    invoke `uvx --from "gh-address-cr>=3.16.0" gh-address-cr ...` (and verify
@@ -209,9 +212,9 @@ export GH_ADDRESS_CR_CONVERSATION_ID="<stable-session-id>"
 If your host does not already export `AI_AGENT`, you may declare the calling
 agent once per session so telemetry can attribute runs to it. Claude Code already
 sets it, in its own `claude-code_<version>_agent` form, which the runtime also
-understands. Antigravity, Gemini CLI, and Codex are recognised without it from the
-variables they set on shell commands, but only by name; set `AI_AGENT` to record
-a version (for example `antigravity@<version>` or `codex@<version>`). Use the
+understands. Gemini CLI and Codex are recognised without it from the variables
+they set on shell commands, but only by name; set `AI_AGENT` to record
+a version (or to identify Antigravity, e.g. `antigravity@<version>` or `codex@<version>`). Use the
 `name@version` convention with the host's real name and
 version; the name must be lowercase letters, digits and hyphens (for example
 `codex`, not `Codex CLI`). Skip it if you do not know the host version. An

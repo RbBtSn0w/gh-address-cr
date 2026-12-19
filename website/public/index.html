@@ -82,7 +82,7 @@
       </section>
 
       <section class="feature-grid section-shell">
-        <article class="feature feature-dark"><span class="feature-kicker">01 / Reply + Resolve proof</span><h3>End review loops for good.</h3><p>Every GitHub review thread gets a durable reply from your authenticated login and is resolved through the runtime.</p><a href="https://github.com/RbBtSn0w/gh-address-cr#readme">Read the contract <span>↗</span></a></article>
+        <article class="feature feature-dark"><span class="feature-kicker">01 / Reply + Resolve proof</span><h3>End review loops for good.</h3><p>Every GitHub review thread requiring runtime reply evidence gets a durable reply from your authenticated login and is resolved through the runtime.</p><a href="https://github.com/RbBtSn0w/gh-address-cr#readme">Read the contract <span>↗</span></a></article>
         <article class="feature feature-lime"><span class="feature-kicker">02 / Stacked pull requests</span><h3>Layer-aware by design.</h3><p>Fix feedback on the owning PR layer; if a lower layer changes or rebases, stale proof is invalidated before merge.</p><a href="https://github.com/RbBtSn0w/gh-address-cr">See the workflow <span>↗</span></a></article>
         <article class="feature feature-paper"><span class="feature-kicker">03 / Low-token --lean CLI</span><h3>Your context, protected.</h3><p><code>--lean</code> strips noisy GraphQL metadata so Codex, Claude Code, Copilot, and other agents spend tokens fixing code.</p><a href="https://github.com/RbBtSn0w/gh-address-cr">Get started <span>↗</span></a></article>
       </section>
@@ -104,7 +104,7 @@
       <section class="faq section-shell" id="faq">
         <div class="section-intro"><p class="eyebrow">Questions, answered</p><h2>Built for real<br />PR workflows.</h2></div>
         <div class="faq-list">
-          <details open><summary>How does gh-address-cr end endless PR review loops?</summary><p>Instead of trusting an agent's “I fixed it” summary, <code>final-gate</code> exits 0 only when every GitHub thread has a live reply and resolution, zero pending reviews remain, and tests passed on the current commit.</p></details>
+          <details open><summary>How does gh-address-cr end endless PR review loops?</summary><p>Instead of trusting an agent's “I fixed it” summary, <code>final-gate</code> exits 0 only when all unresolved threads are closed, threads requiring runtime reply evidence have a live reply, zero pending reviews remain, and tests passed on the current commit.</p></details>
           <details><summary>How does <code>--lean</code> save tokens?</summary><p><code>gh-address-cr address --lean</code> strips noisy GraphQL and REST metadata so your coding agent spends context fixing code rather than parsing raw GitHub payloads.</p></details>
           <details><summary>Does gh-address-cr perform the AI code review?</summary><p>No. It is the resolution and completion layer. Your preferred review producer or coding agent supplies findings; gh-address-cr tracks, validates, replies, resolves, and gates them.</p></details>
           <details><summary>What happens when a pull request or stack changes?</summary><p>Validation evidence is tied to the current commit and changed files. A new head revision or lower-layer stacked-PR change makes stale proof ineligible until it is refreshed.</p></details>
@@ -132,7 +132,7 @@
     </script>
     <script type="application/ld+json">
       {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-        {"@type":"Question","name":"How does gh-address-cr end endless PR review loops?","acceptedAnswer":{"@type":"Answer","text":"Instead of trusting an agent's 'I fixed it' summary, final-gate exits 0 only when every GitHub thread has a live reply and resolution, zero pending reviews remain, and tests passed on the current commit."}},
+        {"@type":"Question","name":"How does gh-address-cr end endless PR review loops?","acceptedAnswer":{"@type":"Answer","text":"Instead of trusting an agent's 'I fixed it' summary, final-gate exits 0 only when all unresolved threads are closed, threads requiring runtime reply evidence have a live reply, zero pending reviews remain, and tests passed on the current commit."}},
         {"@type":"Question","name":"How does --lean save tokens?","acceptedAnswer":{"@type":"Answer","text":"gh-address-cr address --lean strips noisy GraphQL and REST metadata so your coding agent spends context fixing code rather than parsing raw GitHub payloads."}},
         {"@type":"Question","name":"Does gh-address-cr perform the AI code review?","acceptedAnswer":{"@type":"Answer","text":"No. gh-address-cr is the resolution and completion layer. A review producer or coding agent supplies findings; gh-address-cr tracks, validates, replies, resolves, and gates them."}},
         {"@type":"Question","name":"What happens when a pull request or stack changes?","acceptedAnswer":{"@type":"Answer","text":"Validation evidence is tied to the current commit and changed files. A new head revision or lower-layer stacked-PR change makes stale proof ineligible until it is refreshed."}},
