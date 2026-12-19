@@ -30,11 +30,11 @@ Upload remains available only as an emergency/manual fallback.
 - Review referrer host data (such as search engine hosts and referrals from
   `github.com`) monthly; outbound site-to-GitHub clicks are not reported by
   Cloudflare Web Analytics unless separately instrumented. Measurement uses
-  **Cloudflare Pages Automatic Web Analytics** on `gh-address-cr.rbbtsn0w.me`
-  via same-origin `/cdn-cgi/rum` cookieless RUM (no cookies, no PII, and no
-  third-party tracker tokens in the repository). `public/_headers` allows
-  `https://static.cloudflareinsights.com` in `script-src` for the automatic
-  beacon and keeps `connect-src 'self'` for `/cdn-cgi/rum`.
+  **Cloudflare Web Analytics** for `gh-address-cr.rbbtsn0w.me` (cookieless RUM,
+  no cookies, no PII) via the `https://static.cloudflareinsights.com/beacon.min.js`
+  snippet in `public/index.html` and `public/zh/index.html`. `public/_headers`
+  allows `https://static.cloudflareinsights.com` in `script-src` and
+  `https://cloudflareinsights.com` in `connect-src` for beacon delivery.
 - After changing copy, update `public/sitemap.xml` only when new indexable URLs
   are introduced. Keep the homepage canonical URL and `llms.txt` links in sync.
 
