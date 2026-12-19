@@ -33,5 +33,8 @@
       {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"gh-address-cr 如何终结反复的 PR 评审循环？","acceptedAnswer":{"@type":"Answer","text":"不再轻信 Agent 的“我已修复”口头总结。只有当所有未解决线程都已关闭、需要运行时回复证据的线程均已回复、待处理评审为 0、且当前 commit 通过测试时，final-gate 才会返回退出码 0。"}},{"@type":"Question","name":"--lean 如何节省 Token？","acceptedAnswer":{"@type":"Answer","text":"gh-address-cr address --lean 会剥离冗余的 GraphQL 和 REST 元数据，让编程 Agent 把上下文花在修代码上。"}},{"@type":"Question","name":"gh-address-cr 会执行 AI 代码评审吗？","acceptedAnswer":{"@type":"Answer","text":"不会。它负责评审解决和完成门禁；评审生产器或编程 Agent 提供发现，gh-address-cr 负责跟踪、验证、回复、解决和门禁。"}},{"@type":"Question","name":"PR 或 Stack 发生变化时会怎样？","acceptedAnswer":{"@type":"Answer","text":"验证证据绑定当前 commit 和变更文件。新的 head revision 或下层 Stack 变更会使旧证据失效，必须刷新后才能继续。"}},{"@type":"Question","name":"只能和 GitHub Copilot 一起使用吗？","acceptedAnswer":{"@type":"Answer","text":"不能。它的本地优先 CLI 和结构化 Agent 协议适用于 Codex、Claude Code、Copilot 及其他兼容 Agent。"}}]}
     </script>
     <script src="../script.js"></script>
+    <!-- Cloudflare Web Analytics -->
+    <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "8bbb51b06f2b4221912e30d109313de2"}'></script>
+    <!-- End Cloudflare Web Analytics -->
   </body>
 </html>
