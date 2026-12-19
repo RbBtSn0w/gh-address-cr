@@ -26,7 +26,9 @@ verification and dependent publishers; `RELEASE_ENABLED` defaults off. See
 artifact handoff, publication authority, activation and partial recovery.
 
 PyPI uses Trusted Publishing. Homebrew preserves its four-platform verification
-and existing tap App credentials. Marketplace retains version-only recovery from
+and existing tap App credentials. The release workflow passes only
+`RELEASE_BOT_PRIVATE_KEY` to the reusable Homebrew workflow. Keep its
+installation token scoped to the tap repository. Marketplace retains version-only recovery from
 verified release assets. No version/changelog commit or PR preview is produced.
 
 ## Security

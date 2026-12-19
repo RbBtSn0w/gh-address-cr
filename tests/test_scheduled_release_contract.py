@@ -109,6 +109,17 @@ class ScheduledReleaseContract(unittest.TestCase):
         self.assertIn('github.run_attempt', receipt['with']['name'])
         self.assertEqual(receipt['if'], 'always()')
 
+    def test_homebrew_receives_only_the_declared_tap_key(self):
+        import yaml
+        workflows = ROOT / '.github/workflows'
+        caller = yaml.load((workflows / 'release.yml').read_text(), Loader=yaml.BaseLoader)
+        target = yaml.load((workflows / 'homebrew.yml').read_text(), Loader=yaml.BaseLoader)
+        job = caller['jobs']['publish-homebrew']
+        self.assertEqual(job['uses'], './.github/workflows/homebrew.yml')
+        key = 'RELEASE_BOT_PRIVATE_KEY'
+        self.assertEqual(job['secrets'], {key: '${{ secrets.RELEASE_BOT_PRIVATE_KEY }}'})
+        self.assertEqual(target['on']['workflow_call']['secrets'], {key: {'required': 'true'}})
+
     def test_homebrew_executes_only_the_immutable_trusted_workflow_snapshot(self):
         import yaml
         workflow = yaml.safe_load((ROOT / '.github/workflows/homebrew.yml').read_text())
