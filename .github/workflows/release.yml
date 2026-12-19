@@ -318,7 +318,8 @@ jobs:
       source_sha: ${{ needs.recovery-input.outputs.source_sha || needs.verify.outputs.source_sha }}
       rebuild: '0'
       operation: ${{ inputs.operation || 'release' }}
-    secrets: inherit
+    secrets:
+      RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
   publish-plugin-marketplace:
     name: Publish Marketplace
     outputs:
