@@ -1,17 +1,17 @@
 {
   "archive": {
-    "name": "gh-address-cr-3.24.1.zip",
-    "sha256": "72fec58f5d52de770956379f7286be260a3c86bc406067368a18160c7069886d"
+    "name": "gh-address-cr-3.25.0.zip",
+    "sha256": "3f7257d0e7b18c5d93ef52055a5d54e5d81c3a1eae2093adb6602af5972e4a2c"
   },
-  "build_run_url": "https://github.com/RbBtSn0w/gh-address-cr/actions/runs/47287370017",
+  "build_run_url": "https://github.com/RbBtSn0w/gh-address-cr/actions/runs/50624169183",
   "files": {
-    ".codex-plugin/plugin.json": "f6026837b6c1c4c12b50be494ec54659fae354a2c439d4a0c73ec5a653783f64",
+    ".codex-plugin/plugin.json": "eb4a1fb41358cdddd55209515db2068683b1d747118f427b6b8bae7254d283cf",
     "assets/icon.png": "2d6eefb67296daaaf20fdd48006cdc300a7103f5acb1ab55fd5bf08e06af3caa",
     "assets/logo.png": "8b80f6a87f80c38f8900d63e5c3a193ba52225920abfba14d55ddadbf3472e55",
     "assets/screenshot-1.png": "cb4dd0be3d389ed6ec20d5b1f2b3ac8dab7deb0b9b47c06855e834c5fbe1224f",
-    "plugin.json": "2d9be73ff8831fd4d89bcb4829de1792c242a48f3de33d5e9024675c615bd6b1",
-    "skills/gh-address-cr/SKILL.md": "6ea463ccc608c8f2a87b2afb0c81df824d3539cfa8064453ad08fc6cd1b8928a",
-    "skills/gh-address-cr/agents/openai.yaml": "0b4891ebc4420054c538342cb08784e514af1fafeeb0dead1abb9b242e4ce657",
+    "plugin.json": "13c3870e807818b67c95c5606f9450eb3f4eea760f347cc69743871552d96d5f",
+    "skills/gh-address-cr/SKILL.md": "54ecdc059cd635349c160f23103dce9dad9a90af9f5f46a0770a9235d3f33810",
+    "skills/gh-address-cr/agents/openai.yaml": "47e82cadc84a428f9adf121f8cf1f2b84c787f87afa8fa82ee1d16e42d49c78d",
     "skills/gh-address-cr/references/agent-protocol.md": "a210f4e3eeec0d6bac86f9b08f632e89bea2884c48dce5091ee211487fd4e0b6",
     "skills/gh-address-cr/references/completion-contract.md": "76091b45f6680579036700aa7a1014660998944b58c7d53273fd68329d7e7391",
     "skills/gh-address-cr/references/cr-triage-checklist.md": "f53de9068552215326aa03020f4e1469b64ec8ca2f0cd5c82ce1b5c738052cbb",
@@ -45,9 +45,9 @@
       ]
     },
     "license": "MIT License\n\nCopyright (c) 2026 RbBtSn0w\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
-    "readme": "# GH Address CR Marketplace\n\nStable plugin version: 3.24.1.\n\nInstall the gh-address-cr runtime separately using pipx or Homebrew.\nRegister this Git source with an explicit marketplace ref:\n\n```bash\ncodex plugin marketplace add RbBtSn0w/gh-address-cr --ref marketplace\ncodex plugin add gh-address-cr@gh-address-cr-community\n```\n\nSee the source repository documentation for update and recovery instructions.\n"
+    "readme": "# GH Address CR Marketplace\n\nStable plugin version: 3.25.0.\n\nInstall the gh-address-cr runtime separately using pipx or Homebrew.\nRegister this Git source with an explicit marketplace ref:\n\n```bash\ncodex plugin marketplace add RbBtSn0w/gh-address-cr --ref marketplace\ncodex plugin add gh-address-cr@gh-address-cr-community\n```\n\nSee the source repository documentation for update and recovery instructions.\n"
   },
-  "source_commit": "538f4a534829f50d8f7c29a9e03eaecffefe6d8f",
-  "source_tag": "v3.24.1",
-  "version": "3.24.1"
+  "source_commit": "027717bb52d42d0903abca7eaa5a47a1e8af7522",
+  "source_tag": "v3.25.0",
+  "version": "3.25.0"
 }

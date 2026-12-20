@@ -1,6 +1,6 @@
 # GH Address CR Marketplace
 
-Stable plugin version: 3.24.1.
+Stable plugin version: 3.25.0.
 
 Install the gh-address-cr runtime separately using pipx or Homebrew.
 Register this Git source with an explicit marketplace ref:
