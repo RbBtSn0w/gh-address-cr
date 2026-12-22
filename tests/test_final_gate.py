@@ -1587,7 +1587,10 @@ class FinalGateTestCase(unittest.TestCase):
         tracer = provider.get_tracer("test_final_gate_dispositions")
 
         with tracer.start_as_current_span("gh-address-cr.cli"):
-            _emit_final_gate_dispositions_telemetry({"fix": 2, "clarify": 1, "defer": 0, "reject": 3})
+            _emit_final_gate_dispositions_telemetry(
+                {"fix": 2, "clarify": 1, "defer": 0, "reject": 3},
+                checks_evaluated=False,
+            )
 
         spans = exporter.get_finished_spans()
         self.assertEqual(len(spans), 1)
@@ -1600,6 +1603,7 @@ class FinalGateTestCase(unittest.TestCase):
                 "gh_address_cr.disposition.clarify_count": 1,
                 "gh_address_cr.disposition.defer_count": 0,
                 "gh_address_cr.disposition.reject_count": 3,
+                "gh_address_cr.final_gate.checks_evaluated": False,
             },
         )
 
@@ -1632,3 +1636,120 @@ class FinalGateTestCase(unittest.TestCase):
         result = self.evaluate(session)
         self.assertTrue(result.passed)
         self.assertEqual(result.resolved_disposition_counts(), {"fix": 1, "clarify": 0, "defer": 0, "reject": 1})
+
+    def test_final_gate_advisory_note_when_checks_not_evaluated(self):
+        from gh_address_cr.commands.final_gate import (
+            build_completion_summary_guidance,
+            emit_final_gate_result,
+            emit_stack_final_gate_result,
+            write_native_final_gate_artifacts,
+            write_stack_final_gate_artifacts,
+        )
+        from gh_address_cr.core.gate import CHECKS_NOT_EVALUATED_ADVISORY
+        from gh_address_cr.core.runtime_kernel.stack import unavailable_stack_context
+        from gh_address_cr.core.stack_gate import StackGateResult
+
+        result = self.evaluate(
+            self.passing_session(),
+            remote_threads=[{"id": "THREAD_DONE", "isResolved": True}],
+        )
+        self.assertTrue(result.passed)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.advisory_notes(), [CHECKS_NOT_EVALUATED_ADVISORY])
+        self.assertEqual(result.to_machine_summary()["advisory_notes"], [CHECKS_NOT_EVALUATED_ADVISORY])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("gh_address_cr.core.paths.state_dir", return_value=Path(tmp)):
+                summary_path, telemetry_report = write_native_final_gate_artifacts(
+                    "octo/example", "77", "default", result
+                )
+                summary_text = summary_path.read_text(encoding="utf-8")
+                self.assertIn("## Advisory Notes", summary_text)
+                self.assertIn(CHECKS_NOT_EVALUATED_ADVISORY, summary_text)
+
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    emit_final_gate_result(result, summary_path=summary_path, telemetry_report=telemetry_report)
+                human_out = buf.getvalue()
+                self.assertIn("PR checks: not evaluated", human_out)
+                self.assertIn(f"Note: {CHECKS_NOT_EVALUATED_ADVISORY}", human_out)
+
+                clean_telemetry = {
+                    "coverage_label": "complete",
+                    "total_events": 1,
+                    "success_rate": 100.0,
+                    "confidence": "high",
+                    "sources": [{"source": "runtime", "event_count": 1}],
+                    "total_observed_duration_ms": 100,
+                    "slowest_operations": [],
+                    "error_prone_operations": [],
+                    "inefficiency_flags": [],
+                    "diagnostics": [],
+                    "report_artifact": str(summary_path.parent / "efficiency-report.json"),
+                }
+                guidance = build_completion_summary_guidance(result, clean_telemetry, summary_path=summary_path)
+                self.assertNotIn("Attention Items", guidance)
+                self.assertNotIn("IMPLICATION PROMPT", guidance)
+
+                stack_result = StackGateResult(
+                    repo="octo/example",
+                    selected_pr_number="77",
+                    stack_context=unavailable_stack_context("octo/example", "77"),
+                    covered_pr_numbers=("77",),
+                    member_outcomes=(),
+                    check_requirement=None,
+                )
+                self.assertEqual(stack_result.to_machine_summary()["advisory_notes"], [CHECKS_NOT_EVALUATED_ADVISORY])
+                stack_artifact, stack_telemetry = write_stack_final_gate_artifacts(
+                    "octo/example", "77", "default", stack_result
+                )
+                self.assertIn("## Advisory Notes", stack_artifact.read_text(encoding="utf-8"))
+                stack_buf = io.StringIO()
+                with contextlib.redirect_stdout(stack_buf):
+                    emit_stack_final_gate_result(stack_result, stack_artifact, stack_telemetry)
+                self.assertIn(f"Note: {CHECKS_NOT_EVALUATED_ADVISORY}", stack_buf.getvalue())
+
+    def test_final_gate_omits_checks_advisory_when_checks_required(self):
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        from gh_address_cr.commands.final_gate import (
+            _emit_final_gate_dispositions_telemetry,
+            emit_final_gate_result,
+            write_native_final_gate_artifacts,
+        )
+
+        result = self.evaluate(
+            self.passing_session(),
+            remote_threads=[{"id": "THREAD_DONE", "isResolved": True}],
+            check_runs=[{"name": "ci", "state": "SUCCESS", "bucket": "pass"}],
+            check_requirement="all",
+        )
+        self.assertTrue(result.passed)
+        self.assertEqual(result.advisory_notes(), [])
+        self.assertEqual(result.to_machine_summary()["advisory_notes"], [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("gh_address_cr.core.paths.state_dir", return_value=Path(tmp)):
+                summary_path, telemetry_report = write_native_final_gate_artifacts(
+                    "octo/example", "77", "default", result
+                )
+                self.assertNotIn("## Advisory Notes", summary_path.read_text(encoding="utf-8"))
+
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    emit_final_gate_result(result, summary_path=summary_path, telemetry_report=telemetry_report)
+                human_out = buf.getvalue()
+                self.assertNotIn("PR checks: not evaluated", human_out)
+                self.assertNotIn("Note: PR checks were not evaluated", human_out)
+
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        tracer = provider.get_tracer("test_final_gate_checks_evaluated")
+        with tracer.start_as_current_span("gh-address-cr.cli"):
+            _emit_final_gate_dispositions_telemetry({"fix": 1}, checks_evaluated=True)
+        events = [e for e in exporter.get_finished_spans()[0].events if e.name == "gh_address_cr.final_gate.dispositions"]
+        self.assertEqual(len(events), 1)
+        self.assertTrue((events[0].attributes or {})["gh_address_cr.final_gate.checks_evaluated"])

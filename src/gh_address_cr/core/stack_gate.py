@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from gh_address_cr.core import command_templates, paths, protocol_codes
-from gh_address_cr.core.gate import DISPOSITION_KEYS, Gatekeeper, GateResult
+from gh_address_cr.core.gate import CHECKS_NOT_EVALUATED_ADVISORY, DISPOSITION_KEYS, Gatekeeper, GateResult
 from gh_address_cr.core.runtime_kernel.stack import StackContext, project_stack_segment, stack_context_for_member
 from gh_address_cr.core.session import SessionError
 
@@ -74,6 +74,11 @@ class StackGateResult:
             protocol_codes.STACK_MEMBER_BLOCKED: "member_gate",
         }.get(self.reason_code)
 
+    def advisory_notes(self) -> list[str]:
+        if self.check_requirement is None:
+            return [CHECKS_NOT_EVALUATED_ADVISORY]
+        return []
+
     def to_machine_summary(self) -> dict[str, Any]:
         counts: dict[str, int] = {}
         disposition_counts: dict[str, int] = {key: 0 for key in DISPOSITION_KEYS}
@@ -124,6 +129,7 @@ class StackGateResult:
             "failure_codes": [self.reason_code] if self.reason_code else [],
             "counts": counts,
             "disposition_counts": disposition_counts,
+            "advisory_notes": self.advisory_notes(),
             "exit_code": self.exit_code,
             "next_action": (
                 "The selected stack segment is ready."
