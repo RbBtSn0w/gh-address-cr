@@ -519,7 +519,7 @@ class RuntimePackagingTest(PythonScriptTestCase):
         ):
             self.assertIn(command, text)
 
-        steps = yaml.safe_load(text)["jobs"]["lint-and-test"]["steps"]
+        steps = yaml.safe_load(text)["jobs"]["package-and-plugin"]["steps"]
         installed_steps = [step for step in steps if step.get("name") in {"Installed CLI smoke", "Installed wheel agent journey"}]
         self.assertEqual(len(installed_steps), 2)
         for step in installed_steps:
@@ -621,12 +621,27 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertEqual(disabled, [])
 
     def test_ci_installs_project_dependencies_before_source_tests(self):
-        text = CI_WORKFLOW.read_text(encoding="utf-8")
+        import yaml
 
-        install_index = text.index("python -m pip install -e .")
-        self.assertLess(install_index, text.index("- name: Ruff"))
-        self.assertLess(install_index, text.index("- name: Mypy (blocking)"))
-        self.assertLess(install_index, text.index("- name: Unit tests (with coverage)"))
+        jobs = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+        lint_steps = jobs["lint"]["steps"]
+        lint_install = next(
+            i for i, s in enumerate(lint_steps)
+            if "pip install -e '.[dev]'" in s.get("run", "")
+        )
+        for step_name in ("Ruff", "Mypy (blocking)"):
+            step_index = next(i for i, s in enumerate(lint_steps) if s.get("name") == step_name)
+            self.assertLess(lint_install, step_index)
+
+        test_steps = jobs["test"]["steps"]
+        test_install = next(
+            i for i, s in enumerate(test_steps)
+            if "python -m pip install -e ." in s.get("run", "")
+        )
+        for step_name in ("Unit tests (with coverage)", "Unit tests"):
+            step_index = next(i for i, s in enumerate(test_steps) if s.get("name") == step_name)
+            self.assertLess(test_install, step_index)
 
     def test_release_workflow_has_readonly_versioned_verification_and_oidc(self):
         text = RELEASE_WORKFLOW.read_text()

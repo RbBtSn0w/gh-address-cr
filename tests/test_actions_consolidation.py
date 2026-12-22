@@ -18,15 +18,17 @@ class ActionsConsolidationTests(unittest.TestCase):
         })
 
     def test_target_guard_runs_for_base_edits_and_rejects_other_main_sources(self):
+        import yaml
+
         content = (WORKFLOWS / "ci.yml").read_text()
-        self.assertIn("  pull_request:\n    types: [opened, synchronize, reopened]", content)
-        self.assertIn("  pull_request_target:\n    types: [edited]", content)
-        block = content.split("  validate-base:\n", 1)[1]
-        self.assertIn("github.event_name == 'pull_request_target'", block)
-        guard = block.split("        run: |\n", 1)[1]
+        ci = yaml.safe_load(content)
+        events = ci[True]
+        self.assertEqual(events["pull_request"]["types"], ["opened", "synchronize", "reopened"])
+        self.assertEqual(events["pull_request_target"]["types"], ["edited"])
+        validate_base = ci["jobs"]["validate-base"]
+        self.assertIn("github.event_name == 'pull_request_target'", validate_base["if"])
         # The guard is a real executable step, rather than a duplicated policy.
-        import textwrap
-        guard = textwrap.dedent(guard.split("\n  lint-and-test:", 1)[0])
+        guard = validate_base["steps"][0]["run"]
         for base, head, expected in (("main", "develop", 0), ("main", "feature", 0),
                                      ("develop", "feature", 1)):
             with self.subTest(base=base, head=head):
@@ -47,15 +49,20 @@ class ActionsConsolidationTests(unittest.TestCase):
             self.assertIn(target, brew)
 
     def test_metadata_event_never_executes_source_or_produces_preview(self):
-        ci = (WORKFLOWS / "ci.yml").read_text()
-        target = ci.split("  validate-base:\n", 1)[1].split("  lint-and-test:\n", 1)[0]
-        self.assertIn("permissions: {}", target)
-        self.assertNotIn("uses:", target)
-        self.assertNotIn("secrets.", target)
-        for job in ("lint-and-test", "otel-minimum-versions"):
-            block = ci.split(f"  {job}:\n", 1)[1].split("    steps:", 1)[0]
-            self.assertIn("if: github.event_name != 'pull_request_target'", block)
-        self.assertNotIn("  pr-preview:", ci)
+        import yaml
+
+        ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
+        validate_base = ci["jobs"]["validate-base"]
+        self.assertEqual(validate_base["permissions"], {})
+        for step in validate_base.get("steps", []):
+            self.assertNotIn("uses", step)
+        self.assertNotIn("secrets.", yaml.safe_dump(validate_base))
+        source_jobs = [name for name in ci["jobs"] if name != "validate-base"]
+        self.assertTrue(source_jobs)
+        for job in source_jobs:
+            with self.subTest(job=job):
+                self.assertIn("github.event_name != 'pull_request_target'", ci["jobs"][job].get("if", ""))
+        self.assertNotIn("pr-preview", ci["jobs"])
         preview = (WORKFLOWS / "pr-preview.yml").read_text()
         self.assertIn("  pull_request:", preview)
         for denied in ("  pull_request_target:", "  push:", "  schedule:", "  workflow_run:"):
