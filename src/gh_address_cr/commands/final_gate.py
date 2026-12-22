@@ -219,7 +219,7 @@ def _handle_stack_final_gate(parsed: argparse.Namespace, *, machine_requested: b
     note_command_reason_code(stack_result.blocking_reason_code)
     _emit_final_gate_dispositions_telemetry(
         _stack_layer_projection(stack_result).resolved_disposition_counts(),
-        checks_evaluated=stack_result.check_requirement is not None,
+        checks_evaluated=stack_result.checks_evaluated,
     )
     stack_payload = stack_result.to_machine_summary()
     stack_artifact, stack_telemetry = write_stack_final_gate_artifacts(
@@ -487,13 +487,13 @@ def emit_stack_final_gate_result(
         if result.check_requirement:
             print("Verified: 0 Non-green PR Checks found")
         print(f"Session blocking items: {projection.counts['blocking_items_count']}")
-        for note in result.advisory_notes():
-            print(f"Note: {note}")
     else:
         print(f"Gate FAILED: {result.reason_code or 'STACK_MEMBER_BLOCKED'}")
         if result.first_blocked_pr_number:
             print(f"First blocked PR: #{result.first_blocked_pr_number}")
         print(f"Next action: {result.to_machine_summary()['next_action']}")
+    for note in result.advisory_notes():
+        print(f"Note: {note}")
     print()
     print("== Machine Gate Diagnostics ==")
     for key in core_gate.COUNT_KEYS:

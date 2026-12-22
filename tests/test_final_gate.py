@@ -1753,3 +1753,72 @@ class FinalGateTestCase(unittest.TestCase):
         events = [e for e in exporter.get_finished_spans()[0].events if e.name == "gh_address_cr.final_gate.dispositions"]
         self.assertEqual(len(events), 1)
         self.assertTrue((events[0].attributes or {})["gh_address_cr.final_gate.checks_evaluated"])
+
+    def test_stack_gate_checks_evaluated_requires_member_evaluation_evidence(self):
+        from gh_address_cr.core.runtime_kernel.stack import unavailable_stack_context
+        from gh_address_cr.core.stack_gate import StackGateResult
+
+        ctx = unavailable_stack_context("octo/example", "77")
+        unavailable = StackGateResult(
+            repo="octo/example",
+            selected_pr_number="77",
+            stack_context=ctx,
+            covered_pr_numbers=(),
+            member_outcomes=(),
+            check_requirement="all",
+            reason_code="STACK_CONTEXT_UNAVAILABLE",
+        )
+        self.assertFalse(unavailable.checks_evaluated)
+
+        preflight_blocked = StackGateResult(
+            repo="octo/example",
+            selected_pr_number="77",
+            stack_context=ctx,
+            covered_pr_numbers=("77",),
+            member_outcomes=({"pr_number": "77", "counts": {}},),
+            check_requirement="all",
+            reason_code="STACK_MEMBER_SESSION_MISSING",
+            first_blocked_pr_number="77",
+        )
+        self.assertFalse(preflight_blocked.checks_evaluated)
+
+        evaluated = StackGateResult(
+            repo="octo/example",
+            selected_pr_number="77",
+            stack_context=ctx,
+            covered_pr_numbers=("77",),
+            member_outcomes=({"pr_number": "77", "counts": {"pr_checks_count": 2}},),
+            check_requirement="all",
+        )
+        self.assertTrue(evaluated.checks_evaluated)
+
+    def test_blocked_stack_gate_emits_checks_advisory_and_preserves_exit_code(self):
+        from gh_address_cr.commands.final_gate import (
+            emit_stack_final_gate_result,
+            write_stack_final_gate_artifacts,
+        )
+        from gh_address_cr.core.gate import CHECKS_NOT_EVALUATED_ADVISORY
+        from gh_address_cr.core.runtime_kernel.stack import unavailable_stack_context
+        from gh_address_cr.core.stack_gate import StackGateResult
+
+        blocked = StackGateResult(
+            repo="octo/example",
+            selected_pr_number="77",
+            stack_context=unavailable_stack_context("octo/example", "77"),
+            covered_pr_numbers=("77",),
+            member_outcomes=({"pr_number": "77", "counts": {}, "reason_code": "STACK_MEMBER_SESSION_MISSING"},),
+            check_requirement=None,
+            reason_code="STACK_MEMBER_SESSION_MISSING",
+            first_blocked_pr_number="77",
+        )
+        self.assertFalse(blocked.passed)
+        self.assertEqual(blocked.exit_code, 5)
+        self.assertEqual(blocked.advisory_notes(), [CHECKS_NOT_EVALUATED_ADVISORY])
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("gh_address_cr.core.paths.state_dir", return_value=Path(tmp)):
+                artifact, telemetry = write_stack_final_gate_artifacts("octo/example", "77", "default", blocked)
+                self.assertIn("## Advisory Notes", artifact.read_text(encoding="utf-8"))
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    emit_stack_final_gate_result(blocked, artifact, telemetry)
+                self.assertIn(f"Note: {CHECKS_NOT_EVALUATED_ADVISORY}", buf.getvalue())

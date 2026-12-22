@@ -74,6 +74,16 @@ class StackGateResult:
             protocol_codes.STACK_MEMBER_BLOCKED: "member_gate",
         }.get(self.reason_code)
 
+    @property
+    def checks_evaluated(self) -> bool:
+        """True only when a check requirement was set and every member outcome evaluated checks."""
+        if self.check_requirement is None or not self.member_outcomes:
+            return False
+        return all(
+            isinstance(outcome.get("counts"), dict) and "pr_checks_count" in outcome["counts"]
+            for outcome in self.member_outcomes
+        )
+
     def advisory_notes(self) -> list[str]:
         if self.check_requirement is None:
             return [CHECKS_NOT_EVALUATED_ADVISORY]
