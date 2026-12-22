@@ -330,7 +330,7 @@ def step_label(args: list[str]) -> str:
 def scripted_resolve_args(fixture: Fixture, item: dict[str, Any], commit: str, files: list[str]) -> list[str]:
     args = ["agent", "resolve", fixture.repo, fixture.pr, f"github-thread:{item['thread']}"]
     if item["disposition"] == "fix":
-        args += ["--commit", commit, "--summary", item["summary"], "--why", item["why"]]
+        args += ["--disposition", "fix", "--commit", commit, "--summary", item["summary"], "--why", item["why"]]
         for path in files:
             args += ["--file", path]
         args += ["--validation", f"{shlex.join(['python3', *FIXTURE_TEST_COMMAND[1:]])}=passed"]

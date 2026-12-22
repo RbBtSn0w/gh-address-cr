@@ -73,7 +73,8 @@ class TestCommonSummaryCommands(unittest.TestCase):
             "next",
             "batch_next",
             "submit",
-            "resolve",
+            "resolve_fix",
+            "resolve_decline_item",
             "resolve_batch",
             "resolve_homogeneous",
             "resolve_decline",
@@ -84,6 +85,14 @@ class TestCommonSummaryCommands(unittest.TestCase):
         self.assertEqual(set(commands), expected)
         for value in commands.values():
             self.assertTrue(value.startswith("gh-address-cr "))
+        self.assertIn("--classification <fix|clarify|defer|reject>", commands["classify"])
+        self.assertIn("--disposition fix", commands["resolve_fix"])
+        self.assertIn("--disposition <clarify|defer|reject>", commands["resolve_decline_item"])
+        self.assertIn("--disposition <clarify|defer|reject>", commands["resolve_decline"])
+        self.assertIn("--disposition fix", commands["resolve_homogeneous"])
+        self.assertIn("--disposition fix", commands["resolve_stale"])
+        self.assertIn("--why <why>", commands["resolve_stale"])
+        self.assertNotIn("--disposition", commands["resolve_batch"])
 
 
 if __name__ == "__main__":

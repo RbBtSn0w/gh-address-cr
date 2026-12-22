@@ -45,6 +45,7 @@ class AgentInputHintTests(PythonScriptTestCase):
     def resolve(self, item_id, *extra):
         return self.run_runtime_module(
             "agent", "resolve", self.repo, self.pr, item_id,
+            "--disposition", "fix",
             "--commit", "abc1234", "--files", "src/example.py",
             "--summary", "Removed the import.", "--validation", "unit=passed",
             *extra,

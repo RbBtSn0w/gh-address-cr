@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from gh_address_cr.core import command_templates, paths, protocol_codes
-from gh_address_cr.core.gate import Gatekeeper, GateResult
+from gh_address_cr.core.gate import DISPOSITION_KEYS, Gatekeeper, GateResult
 from gh_address_cr.core.runtime_kernel.stack import StackContext, project_stack_segment, stack_context_for_member
 from gh_address_cr.core.session import SessionError
 
@@ -76,9 +76,12 @@ class StackGateResult:
 
     def to_machine_summary(self) -> dict[str, Any]:
         counts: dict[str, int] = {}
+        disposition_counts: dict[str, int] = {key: 0 for key in DISPOSITION_KEYS}
         for outcome in self.member_outcomes:
             for key, value in (outcome.get("counts") or {}).items():
                 counts[str(key)] = counts.get(str(key), 0) + int(value)
+            for key in DISPOSITION_KEYS:
+                disposition_counts[key] += int((outcome.get("disposition_counts") or {}).get(key, 0))
         recovery_pr = self.first_blocked_pr_number or self.selected_pr_number
         blocked_outcome = next(
             (outcome for outcome in self.member_outcomes if outcome.get("pr_number") == self.first_blocked_pr_number),
@@ -120,6 +123,7 @@ class StackGateResult:
             "waiting_on": self.waiting_on,
             "failure_codes": [self.reason_code] if self.reason_code else [],
             "counts": counts,
+            "disposition_counts": disposition_counts,
             "exit_code": self.exit_code,
             "next_action": (
                 "The selected stack segment is ready."
@@ -179,6 +183,7 @@ def evaluate_stack_gate(
             "layer_reason_code": layer.reason_code if layer is not None else None,
             "layer_waiting_on": layer.waiting_on if layer is not None else None,
             "counts": dict(layer.counts) if layer is not None else {},
+            "disposition_counts": layer.resolved_disposition_counts() if layer is not None else {},
             "layer_next_action": layer.to_machine_summary()["next_action"] if layer is not None else None,
         }
         outcomes.append(outcome)

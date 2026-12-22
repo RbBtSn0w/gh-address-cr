@@ -219,7 +219,7 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertEqual(payload["schema_version"], "1.1")
         self.assertEqual(payload["protocol_versions"], ["1.1"])
         self.assertEqual(payload["supported_protocol_versions"], ["1.1"])
-        self.assertEqual(payload["supported_skill_contract_versions"], ["1.1"])
+        self.assertEqual(payload["supported_skill_contract_versions"], ["1.2"])
         self.assertIn("address", payload["public_commands"])
         self.assertIn("review-to-findings", payload["public_commands"])
         self.assertIn("submit-feedback", payload["public_commands"])
@@ -233,6 +233,7 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertIn("fixer", payload["roles"])
         self.assertIn("verify", payload["actions"])
         self.assertEqual(payload["constraints"]["max_parallel_claims"], 2)
+        self.assertTrue(payload["constraints"]["explicit_resolve_disposition"])
         self.assertIn("action_request.v1", payload["input_formats"])
         self.assertIn("batch_action_response.v1", payload["output_formats"])
         self.assertIn("work_item_boundary.v1", payload["output_formats"])
@@ -862,7 +863,7 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertIn("## Current Public Contract", text)
         self.assertIn("runtime `3.16.0`", text)
         self.assertIn("protocol `1.1`", text)
-        self.assertIn("skill contract `1.1`", text)
+        self.assertIn("skill contract `1.2`", text)
 
     def test_contributing_documents_homebrew_release_policy(self):
         text = CONTRIBUTING.read_text(encoding="utf-8")

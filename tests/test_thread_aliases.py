@@ -55,6 +55,7 @@ class ThreadAliasTest(PythonScriptTestCase):
         result = self.run_runtime_module(
             "agent", "resolve", self.repo, self.pr,
             "T2",
+            "--disposition", "fix",
             "--commit", "abc123",
             "--files", "src/shared.py",
             "--summary", "Addressed the second thread.",
@@ -74,6 +75,7 @@ class ThreadAliasTest(PythonScriptTestCase):
         result = self.run_runtime_module(
             "agent", "resolve", self.repo, self.pr,
             "T9",
+            "--disposition", "fix",
             "--commit", "abc123",
             "--files", "src/shared.py",
             "--summary", "x",

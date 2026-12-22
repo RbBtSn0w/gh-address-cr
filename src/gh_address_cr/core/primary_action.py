@@ -74,6 +74,7 @@ def build_recommendation_observation(
     evidence_state = {
         "state": item.get("state"),
         "status": item.get("status"),
+        "classification": _classified_disposition(item),
         "accepted_response": isinstance(item.get("accepted_response"), dict),
         "reply_evidence": isinstance(item.get("reply_evidence"), dict),
     }
@@ -147,6 +148,16 @@ def project_context_summary(session: dict[str, Any], *, selected_item_id: str | 
     }
 
 
+def _classified_disposition(item: dict[str, Any]) -> str | None:
+    evidence = item.get("classification_evidence")
+    if not isinstance(evidence, dict):
+        return None
+    value = str(evidence.get("classification") or "").strip().lower()
+    if value in {"fix", "clarify", "defer", "reject"}:
+        return value
+    return None
+
+
 def _action(
     kind: str,
     *,
@@ -154,16 +165,20 @@ def _action(
     item_id: str | None,
     why_now: str,
     requires_human: bool = False,
+    options: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if kind not in PRIMARY_ACTION_KINDS:
         raise ValueError(f"Unsupported primary action kind: {kind}")
-    return {
+    payload: dict[str, Any] = {
         "kind": kind,
         "command": command,
         "item_id": item_id,
         "why_now": why_now,
         "requires_human": requires_human,
     }
+    if options:
+        payload["options"] = dict(options)
+    return payload
 
 
 def _candidate_items(session: dict[str, Any]) -> list[dict[str, Any]]:
@@ -240,13 +255,39 @@ def project_primary_action(
                 item_id=item_id,
                 why_now="The remote review thread has not converged after the recorded side effect.",
             )
-        # `agent resolve` records classification itself; `agent next` would be
-        # rejected until a separate `agent classify` ran (Spec 039 R2).
+        # Supersedes Spec 039 R2 (RFC 053): do not pre-select `--disposition fix`
+        # for an unclassified thread. Offer symmetric fix/decline options until an
+        # explicit triage classification exists.
+        target_id = item_id or "<item_id>"
+        classified = _classified_disposition(selected)
+        if classified == "fix":
+            return _action(
+                "resolve",
+                command=command_templates.resolve_item(repo, pr_number, target_id),
+                item_id=item_id,
+                why_now="This unresolved review thread is classified as fix; record commit, files, rationale, and validation evidence.",
+            )
+        if classified in {"clarify", "defer", "reject"}:
+            return _action(
+                "resolve",
+                command=command_templates.resolve_item_decline(repo, pr_number, target_id, resolution=classified),
+                item_id=item_id,
+                why_now=f"This unresolved review thread is classified as {classified}; record the rationale to resolve it without code changes.",
+            )
         return _action(
             "resolve",
-            command=command_templates.resolve_item(repo, pr_number, item_id or "<item_id>"),
+            command=None,
             item_id=item_id,
-            why_now="This is the highest-priority unresolved review thread; fix it, then fill in the evidence placeholders.",
+            why_now=(
+                "Evaluate this unresolved review thread against the codebase and contract scope first; "
+                "use options.resolve_fix only for a verified in-scope defect, use options.resolve_decline_item "
+                "for clarify/defer/reject without code edits, or pause for maintainer input when the suggestion "
+                "alters external contracts or involves a trade-off."
+            ),
+            options={
+                "resolve_fix": command_templates.resolve_item(repo, pr_number, target_id),
+                "resolve_decline_item": command_templates.resolve_item_decline(repo, pr_number, target_id),
+            },
         )
 
     local_items = sorted(

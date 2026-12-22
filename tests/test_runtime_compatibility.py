@@ -53,7 +53,7 @@ class RuntimeCompatibilityTest(unittest.TestCase):
         self.assertEqual(payload["exit_code"], 0)
         self.assertEqual(payload["required_protocol_version"], "1.1")
         self.assertEqual(payload["supported_protocol_versions"], ["1.1"])
-        self.assertEqual(payload["supported_skill_contract_versions"], ["1.1"])
+        self.assertEqual(payload["supported_skill_contract_versions"], ["1.2"])
 
     def test_rejects_runtime_below_minimum_version(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -74,12 +74,13 @@ class RuntimeCompatibilityTest(unittest.TestCase):
         self.assert_incompatible(payload, "PROTOCOL_VERSION_INCOMPATIBLE")
 
     def test_rejects_unsupported_skill_contract(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.write_requirements(root, skill_contract_version="2.0")
-            payload = self.compatibility_for(root)
+        for unsupported in ("1.1", "2.0"):
+            with self.subTest(skill_contract_version=unsupported), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write_requirements(root, skill_contract_version=unsupported)
+                payload = self.compatibility_for(root)
 
-        self.assert_incompatible(payload, "SKILL_CONTRACT_INCOMPATIBLE")
+            self.assert_incompatible(payload, "SKILL_CONTRACT_INCOMPATIBLE")
 
     def test_rejects_missing_required_entrypoint(self):
         with tempfile.TemporaryDirectory() as directory:

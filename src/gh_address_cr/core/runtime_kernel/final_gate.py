@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
@@ -63,6 +63,7 @@ COUNT_KEYS = (
     "logic_validation_advisory_count",
     "pr_checks_missing_count",
 )
+DISPOSITION_KEYS = ("fix", "clarify", "defer", "reject")
 
 FAILURE_ORDER = (
     (FINAL_GATE_UNRESOLVED_REMOTE_THREADS, "unresolved_remote_threads_count", "remote_threads"),
@@ -133,6 +134,7 @@ class FinalGateProjection:
     logic_validation_signals: tuple[JsonDict, ...] = ()
     blocking_logic_validation_signals: tuple[JsonDict, ...] = ()
     advisory_logic_validation_signals: tuple[JsonDict, ...] = ()
+    disposition_counts: dict[str, int] = field(default_factory=lambda: {key: 0 for key in DISPOSITION_KEYS})
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,11 @@ def project_final_gate(
         # Checks were required but none exist: zero checks cannot prove they are green.
         "pr_checks_missing_count": 1 if check_requirement and not check_rows else 0,
     }
+    disposition_counts = {key: 0 for key in DISPOSITION_KEYS}
+    for item in items:
+        disposition = _item_disposition(item)
+        if disposition is not None:
+            disposition_counts[disposition] += 1
     return FinalGateProjection(
         counts={key: counts[key] for key in COUNT_KEYS},
         unresolved_remote_threads=unresolved_remote_threads,
@@ -311,6 +318,7 @@ def project_final_gate(
         logic_validation_signals=tuple(logic_validation_signals),
         blocking_logic_validation_signals=blocking_logic_validation_signals,
         advisory_logic_validation_signals=advisory_logic_validation_signals,
+        disposition_counts=disposition_counts,
     )
 
 
@@ -374,6 +382,22 @@ def _item_kind(item: Mapping[str, Any]) -> str:
 
 def _state(item: Mapping[str, Any]) -> str:
     return str(item.get("state") or item.get("status") or "").lower()
+
+
+def _item_disposition(item: Mapping[str, Any]) -> str | None:
+    accepted = item.get("accepted_response")
+    classification = item.get("classification_evidence")
+    candidates = (
+        item.get("publish_resolution"),
+        accepted.get("resolution") if isinstance(accepted, Mapping) else None,
+        classification.get("classification") if isinstance(classification, Mapping) else None,
+        item.get("decision"),
+    )
+    for raw in candidates:
+        normalized = str(raw or "").strip().lower()
+        if normalized in DISPOSITION_KEYS:
+            return normalized
+    return None
 
 
 def thread_identifier(row: Mapping[str, Any]) -> str | None:

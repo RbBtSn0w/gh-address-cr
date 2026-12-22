@@ -64,7 +64,7 @@ def classify(repo: str, pr_number: str) -> str:
         pr_number,
         "<item_id>",
         "--classification",
-        "fix",
+        "<fix|clarify|defer|reject>",
         "--note",
         "<note>",
     )
@@ -145,6 +145,8 @@ def resolve_item(repo: str, pr_number: str, item_id: str) -> str:
         repo,
         pr_number,
         item_id,
+        "--disposition",
+        "fix",
         "--commit",
         "<sha>",
         "--files",
@@ -155,6 +157,27 @@ def resolve_item(repo: str, pr_number: str, item_id: str) -> str:
         "<text>",
         "--validation",
         "<cmd=passed>",
+    )
+
+
+def resolve_item_decline(
+    repo: str,
+    pr_number: str,
+    item_id: str = "<item_id>",
+    *,
+    resolution: str = "<clarify|defer|reject>",
+) -> str:
+    return shell_command(
+        "gh-address-cr",
+        "agent",
+        "resolve",
+        repo,
+        pr_number,
+        item_id,
+        "--disposition",
+        resolution,
+        "--why",
+        "<text>",
     )
 
 
@@ -169,6 +192,8 @@ def resolve_homogeneous(repo: str, pr_number: str) -> str:
         "resolve",
         repo,
         pr_number,
+        "--disposition",
+        "fix",
         "--commit",
         "<sha>",
         "--files",
@@ -180,7 +205,7 @@ def resolve_homogeneous(repo: str, pr_number: str) -> str:
     )
 
 
-def resolve_decline(repo: str, pr_number: str, *, resolution: str = "reject") -> str:
+def resolve_decline(repo: str, pr_number: str, *, resolution: str = "<clarify|defer|reject>") -> str:
     return shell_command(
         "gh-address-cr",
         "agent",
@@ -203,12 +228,16 @@ def resolve_stale(repo: str, pr_number: str) -> str:
         "resolve",
         repo,
         pr_number,
+        "--disposition",
+        "fix",
         "--commit",
         "<sha>",
         "--files",
         "<paths>",
         "--validation",
         "<cmd=passed>",
+        "--why",
+        "<why>",
         "--stale",
     )
 
@@ -252,7 +281,7 @@ def evidence_add_reply(repo: str, pr_number: str, *, item_id: str = "<item_id>")
 def resolve_closed_fix(repo: str, pr_number: str, item_id: str) -> str:
     return shell_command(
         "gh-address-cr", "agent", "resolve", repo, pr_number, item_id, "--closed",
-        "--commit", "<sha>", "--files", "<paths>", "--summary", "<text>", "--why", "<text>",
+        "--disposition", "fix", "--commit", "<sha>", "--files", "<paths>", "--summary", "<text>", "--why", "<text>",
         "--validation", "<cmd=passed>",
     )
 
@@ -347,7 +376,8 @@ def common_summary_commands(repo: str, pr_number: str) -> dict[str, str]:
         "next": next_fixer(repo, pr_number),
         "batch_next": batch_next(repo, pr_number),
         "submit": submit(repo, pr_number),
-        "resolve": resolve_single(repo, pr_number),
+        "resolve_fix": resolve_single(repo, pr_number),
+        "resolve_decline_item": resolve_item_decline(repo, pr_number),
         "resolve_batch": resolve_batch(repo, pr_number),
         "resolve_homogeneous": resolve_homogeneous(repo, pr_number),
         "resolve_decline": resolve_decline(repo, pr_number),

@@ -383,7 +383,7 @@ def _validate_fix_all_input_stale_threads(repo: str, pr_number: str, batch: dict
 
     next_action = (
         f"Use `gh-address-cr agent resolve {repo} {pr_number} "
-        "--commit <sha> --files <paths> --validation <cmd=passed> --stale` "
+        "--disposition fix --commit <sha> --files <paths> --validation <cmd=passed> --why <why> --stale` "
         "for stale or outdated GitHub review threads."
     )
     raise WorkflowError(

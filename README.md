@@ -481,7 +481,9 @@ workflow telemetry for the surviving core path and keeps telemetry fail-open:
 reduced coverage is reported in the summary, but it does not change the review
 verdict by itself.
 For GitHub review-thread replies, the current shortcut is `agent resolve`; it
-records classification internally, so no separate `agent classify` round-trip
+requires an explicit `--disposition <fix|trivial|reject|clarify|defer>` and
+non-empty `--why` on every non-`--input` call (no implicit default `fix`), and
+records classification internally so no separate `agent classify` round-trip
 is needed. Use only the item, files, batch, and stale shapes documented by
 `agent manifest`; their flags are validated together rather than forming an
 unrestricted product. Local findings use `agent classify` → `agent next` →
@@ -490,8 +492,8 @@ Shared files/validation evidence is not the same as a shared reviewer answer.
 Use `agent resolve --input <batch-response.json>` with per-thread summary/why
 entries for ordinary multi-thread handling. Commit evidence is hydrated by the
 runtime during publish, so independent worker evidence does not need to wait
-for a final commit hash. Use `agent resolve --why <why>` only for a
-homogeneous repeated concern. When `resolve` reports
+for a final commit hash. Use `agent resolve --disposition fix --why <why>` only
+for a homogeneous repeated concern. When `resolve` reports
 `PER_THREAD_EVIDENCE_REQUIRED`, run `agent next --batch --agent-id <id>` to
 claim eligible GitHub review threads and write a fillable
 `batch-response-skeleton.json` before `agent resolve --input <batch-response.json>`.
@@ -502,7 +504,7 @@ No-session and multi-session cases fail loud with
 `NO_ACTIVE_PR_SCOPE` or `AMBIGUOUS_PR_SCOPE`.
 
 Use `agent resolve <item_id> --disposition trivial` only for documentation or
-typo-only GitHub review threads, and `agent resolve --stale` for
+typo-only GitHub review threads, and `agent resolve --disposition fix --why <why> --stale` for
 STALE/outdated threads. The
 runtime rejects security-sensitive, API-sensitive, performance, or ambiguous
 comments with `TRIVIAL_THREAD_NOT_ELIGIBLE`; normal reply, resolve, validation,
@@ -638,7 +640,7 @@ Stable machine summary fields:
 - `reason_code`
 - `waiting_on`
 - `next_action`
-- `primary_action` (`kind`, `command`, `item_id`, `why_now`, `requires_human`)
+- `primary_action` (`kind`, `command`, `item_id`, `why_now`, `requires_human`, and optional symmetric `options` when `command` is `null` for an unclassified review thread)
 - `context` (bounded PR, check, changed-file, and selected-item context). The
   selected item's `comment_excerpt` holds at most 500 characters; when it is cut,
   `comment_excerpt_truncated` is `true` and `full_comment_command` names the
@@ -656,16 +658,19 @@ Explicit targets always win. Ambiguous targets, detached HEAD, missing OPEN
 PRs, and GitHub authentication or network failures fail with a diagnostic;
 query failures never fall back to potentially stale cached state.
 
-For the shortest repeatable loop, run `gh-address-cr address`, execute the one
-`primary_action.command` when it is non-null, and run `gh-address-cr address`
+For the shortest repeatable loop, run `gh-address-cr address`, execute
+`primary_action.command` when non-null — or, for an unclassified GitHub review
+thread where `primary_action.command` is `null`, evaluate the thread and pick
+between `primary_action.options.resolve_fix` and
+`primary_action.options.resolve_decline_item` — then run `gh-address-cr address`
 again. Before executing, fill any evidence placeholders (`<sha>`, `<paths>`,
-`<text>`, `<cmd=passed>`) from the fix you made; an unresolved review thread is
-recommended as an item-scoped `agent resolve`, which records classification
-itself. The action vocabulary is deliberately small: `claim`, `resolve`,
-`publish`, `wait`, `run_final_gate`, `repair_environment`, and `complete`.
-`command=null` is valid whenever the next step needs new human/agent evidence,
-waiting, environment repair, or represents completion; read `why_now` rather
-than inventing an action.
+`<text>`, `<why>`, `<clarify|defer|reject>`, `<cmd=passed>`); `agent resolve`
+requires an explicit `--disposition` and records classification itself. The
+action vocabulary is deliberately small: `claim`, `resolve`, `publish`, `wait`,
+`run_final_gate`, `repair_environment`, and `complete`. `command=null` is valid
+whenever the next step requires an explicit triage choice, new human/agent
+evidence, waiting, environment repair, or represents completion; read `why_now`
+and `options` rather than inventing an action.
 
 Zero-argument success rate is measured only across eligible invocations:
 those with a unique current-branch OPEN PR or an eligible unique ACTIVE
@@ -808,7 +813,7 @@ The packaged skill does not install the runtime CLI package.
 
 ## Current Public Contract
 
-Use runtime `3.16.0`, protocol `1.1`, skill contract `1.1`, and
+Use runtime `3.16.0`, protocol `1.1`, skill contract `1.2`, and
 `dispatch-receipt.v2`. The current public commands are:
 
 - `review`
@@ -833,7 +838,8 @@ When machine output is ambiguous, inspect:
 - `artifact_path`
 
 Outdated / `STALE` GitHub threads still count as unresolved until explicitly
-handled. Prefer `agent resolve --stale`.
+handled. Prefer `agent resolve --disposition fix --why <why> --stale` (or
+`--disposition clarify|defer|reject --why <text>` when declining).
 
 ## Additional Repository Files
 
@@ -968,7 +974,7 @@ the normal workflow on the PR branch:
 
 ```bash
 gh-address-cr address <owner/repo> <pr_number> --lean
-gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --commit <sha> --files <paths> --summary "..." --why "..." --validation "unit-tests=passed@4200ms"
+gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition fix --commit <sha> --files <paths> --summary "..." --why "..." --validation "unit-tests=passed@4200ms"
 gh-address-cr agent publish <owner/repo> <pr_number>
 gh-address-cr final-gate <owner/repo> <pr_number>
 ```

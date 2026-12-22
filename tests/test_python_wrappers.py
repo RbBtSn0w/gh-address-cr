@@ -354,6 +354,7 @@ else:
                 "completion_summary",
                 "completion_summary_line",
                 "counts",
+                "disposition_counts",
                 "exit_code",
                 "failure_codes",
                 "gate_scope",
@@ -631,6 +632,11 @@ else:
         self.assertEqual(summary["status"], "BLOCKED")
         self.assertEqual(summary["reason_code"], "WAITING_FOR_SIMPLE_ADDRESS")
         self.assertEqual(summary["waiting_on"], "agent_fix")
+        self.assertIsNone(summary["primary_action"]["command"])
+        self.assertEqual(
+            set(summary["primary_action"]["options"]),
+            {"resolve_fix", "resolve_decline_item"},
+        )
         self.assertEqual(summary["threads"][0]["thread_id"], "THREAD_SIMPLE")
         self.assertIn("body", summary["threads"][0])
         self.assertIn("url", summary["threads"][0])
@@ -652,26 +658,30 @@ else:
                 "address": f"gh-address-cr address {self.repo} {self.pr} --lean",
                 "review_auto_simple": f"gh-address-cr review --auto-simple {self.repo} {self.pr} --lean",
                 "threads": f"gh-address-cr threads {self.repo} {self.pr} --lean",
-                "classify": f"gh-address-cr agent classify {self.repo} {self.pr} <item_id> --classification fix --note <note>",
+                "classify": f"gh-address-cr agent classify {self.repo} {self.pr} <item_id> --classification <fix|clarify|defer|reject> --note <note>",
                 "next": f"gh-address-cr agent next {self.repo} {self.pr} --role fixer --agent-id <agent_id>",
                 "batch_next": f"gh-address-cr agent next {self.repo} {self.pr} --batch --agent-id <agent_id>",
                 "submit": f"gh-address-cr agent submit {self.repo} {self.pr} --input response.json",
-                "resolve": (
+                "resolve_fix": (
                     f"gh-address-cr agent resolve {self.repo} {self.pr} <item_id> "
-                    "--commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed>"
+                    "--disposition fix --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed>"
+                ),
+                "resolve_decline_item": (
+                    f"gh-address-cr agent resolve {self.repo} {self.pr} <item_id> "
+                    "--disposition <clarify|defer|reject> --why <text>"
                 ),
                 "resolve_batch": f"gh-address-cr agent resolve {self.repo} {self.pr} --input batch-response.json",
                 "resolve_homogeneous": (
                     f"gh-address-cr agent resolve {self.repo} {self.pr} "
-                    "--commit <sha> --files <paths> --validation <cmd=passed> --why <why>"
+                    "--disposition fix --commit <sha> --files <paths> --validation <cmd=passed> --why <why>"
                 ),
                 "resolve_decline": (
                     f"gh-address-cr agent resolve {self.repo} {self.pr} "
-                    "--disposition reject --files <paths> --why <why>"
+                    "--disposition <clarify|defer|reject> --files <paths> --why <why>"
                 ),
                 "resolve_stale": (
                     f"gh-address-cr agent resolve {self.repo} {self.pr} "
-                    "--commit <sha> --files <paths> --validation <cmd=passed> --stale"
+                    "--disposition fix --commit <sha> --files <paths> --validation <cmd=passed> --why <why> --stale"
                 ),
                 "publish": f"gh-address-cr agent publish {self.repo} {self.pr}",
                 "final_gate": f"gh-address-cr final-gate {self.repo} {self.pr}",
@@ -925,6 +935,15 @@ else:
         request = json.loads(request_path.read_text(encoding="utf-8"))
         self.assertEqual(request["claimable_item_ids"], ["github-thread:THREAD_ADDRESS"])
 
+        lean_result = self.run_cmd([sys.executable, str(CLI_PY), "address", self.repo, self.pr, "--lean"])
+        self.assertEqual(lean_result.returncode, 5, lean_result.stderr)
+        lean_summary = json.loads(lean_result.stdout)
+        self.assertIn("artifact_path", lean_summary["next_action"])
+        self.assertIn(f"gh-address-cr threads {self.repo} {self.pr}", lean_summary["next_action"])
+        self.assertNotIn("body", lean_summary["threads"][0])
+        lean_artifact = json.loads(Path(lean_summary["artifact_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(lean_artifact["threads"][0]["body"], "Please fix address path.")
+
     def test_cli_address_simple_request_includes_stale_threads_as_claimable_items(self):
         self.install_fake_gh_for_threads(
             [
@@ -1011,7 +1030,7 @@ else:
                 "workspace_dir",
             },
         )
-        self.assertIn("protocol 1.1, skill 1.1", checks_by_name["runtime_compatibility"]["detail"])
+        self.assertIn("protocol 1.1, skill 1.2", checks_by_name["runtime_compatibility"]["detail"])
 
     def test_cli_doctor_reports_missing_git_and_incompatible_runtime(self):
         from gh_address_cr.commands.doctor import handle_doctor_command
