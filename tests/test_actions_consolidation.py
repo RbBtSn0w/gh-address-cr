@@ -58,9 +58,13 @@ class ActionsConsolidationTests(unittest.TestCase):
         self.assertIn("  pull_request:", preview)
         for denied in ("  pull_request_target:", "  push:", "  schedule:", "  workflow_run:"):
             self.assertNotIn(denied, preview)
-        for job in ("pr-preview", "pr-preview-comment"):
+        for job in ("pr-preview", "pr-preview-comment", "pr-preview-cleanup"):
             block = preview.split(f"  {job}:\n", 1)[1].split("    steps:\n", 1)[0]
             self.assertIn("if: github.event_name == 'pull_request'", block)
-        comment = preview.split("  pr-preview-comment:\n", 1)[1]
+        comment = preview.split("  pr-preview-comment:\n", 1)[1].split("  pr-preview-cleanup:\n", 1)[0]
         self.assertIn("head.repo.full_name == github.repository", comment)
         self.assertNotIn("actions/checkout", comment)
+        cleanup = preview.split("  pr-preview-cleanup:\n", 1)[1]
+        self.assertIn("github.event.action == 'closed'", cleanup)
+        self.assertIn("head.repo.full_name == github.repository", cleanup)
+        self.assertNotIn("actions/checkout", cleanup)

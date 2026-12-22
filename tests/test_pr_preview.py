@@ -14,22 +14,36 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
+from packaging.version import Version
 
+from gh_address_cr.otel_tracing import release_channel
 from scripts.release import pr_preview
-from scripts.release.pr_preview import card, check_wheel, seal, verify, version_for
+from scripts.release.pr_preview import card, check_wheel, seal, skill_note, verify, version_for
 
 HEAD = "0123456" + "a" * 33
-VERSION = "3.22.0.dev421+g0123456"
+VERSION = "3.22.0a421.dev701"
 IDENTITY = {"pr": "421", "head": HEAD, "runId": "7", "attempt": "1"}
 WHEEL = f"gh_address_cr-{VERSION}-py3-none-any.whl"
+RELEASE_URL = f"https://github.com/RbBtSn0w/gh-address-cr/releases/download/pr-preview/{WHEEL}"
 
 
 class PreviewWheelTests(unittest.TestCase):
     def test_pep440_version_keeps_full_source_in_the_receipt(self):
-        self.assertEqual(version_for("3.22.0rc1", "421", HEAD), VERSION)
-        self.assertEqual(version_for("2!3.22.0", "421", HEAD), f"2!{VERSION}")
+        self.assertEqual(version_for("3.22.0rc1", "421", HEAD, "7", "1"), VERSION)
+        self.assertEqual(version_for("2!3.22.0", "421", HEAD, "7", "1"), f"2!{VERSION}")
+        self.assertNotIn("+", VERSION)
+        self.assertTrue(Version(VERSION).is_devrelease)
+        self.assertEqual(Version(VERSION).base_version, "3.22.0")
+        self.assertEqual(release_channel(VERSION), "development")
+        self.assertLess(Version(VERSION), Version(version_for("3.22.0", "421", HEAD, "7", "2")))
         with self.assertRaises(ValueError):
-            version_for("3.22.0", "421", HEAD[:7])
+            version_for("3.22.0", "421", HEAD[:7], "7", "1")
+        with self.assertRaises(ValueError):
+            version_for("3.22.0", "0", HEAD, "7", "1")
+        with self.assertRaises(ValueError):
+            version_for("3.22.0", "421", HEAD, "0", "1")
+        with self.assertRaises(ValueError):
+            version_for("3.22.0", "421", HEAD, "7", "0")
 
     def test_check_installed_archive_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -43,22 +57,53 @@ class PreviewWheelTests(unittest.TestCase):
             pack("gh-address-cr", VERSION)
             receipt = seal(directory, VERSION, IDENTITY)
             self.assertEqual(verify(directory, IDENTITY), receipt)
+
+            # Artifact-only fallback card (Step Summary / Fork PRs).
             panel = card(receipt, "RbBtSn0w/gh-address-cr", "123")
             self.assertIn(HEAD, panel)
             self.assertIn("123/zip", panel)
             self.assertIn("packaging attempt `1`", panel)
             self.assertIn(receipt["sha256"], panel)
             self.assertIn(f'"$preview_dir/{WHEEL}"', panel)
+            self.assertNotIn('cd "$preview_dir"', panel)
+            self.assertIn("if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi", panel)
+            self.assertEqual(panel.count("sha256sum -c -"), 1)
+            with self.assertRaises(ValueError):
+                skill_note("421; echo pwned")
+
+            # Direct-URL PR comment card without skill changes.
+            rel_panel = card(receipt, "RbBtSn0w/gh-address-cr", "123", download_url=RELEASE_URL)
+            self.assertIn(f'uvx --python 3.12 --from "{RELEASE_URL}" gh-address-cr --version', rel_panel)
+            self.assertIn(f'uv tool install --force --python 3.12 "{RELEASE_URL}"', rel_panel)
+            self.assertIn(f'pipx run --spec "{RELEASE_URL}" gh-address-cr --version', rel_panel)
+            self.assertIn(f'"{RELEASE_URL}#sha256={receipt["sha256"]}"', rel_panel)
+            self.assertNotIn("#sha256=", rel_panel.split("uvx --python 3.12 --from", 1)[1].splitlines()[0])
+            self.assertIn("uv tool install --force gh-address-cr", rel_panel)
+            self.assertIn("uv tool uninstall gh-address-cr", rel_panel)
+            self.assertNotIn("Skill changes included", rel_panel)
+            self.assertNotIn("<!-- pr-skill-note -->", rel_panel)
+
+            # Direct-URL card with skill changes and marker mode.
+            skill_panel = card(
+                receipt, "RbBtSn0w/gh-address-cr", "123", download_url=RELEASE_URL, skill_changed=True
+            )
+            self.assertIn("Skill changes included", skill_panel)
+            self.assertIn("gh pr checkout 421", skill_panel)
+            marker_panel = card(
+                receipt, "RbBtSn0w/gh-address-cr", "123", download_url=RELEASE_URL, include_skill_marker=True
+            )
+            self.assertIn("\n<!-- pr-skill-note -->\n", marker_panel)
+
             with self.assertRaisesRegex(ValueError, "expected source"):
                 verify(directory, {**IDENTITY, "head": "b" * 40})
             with self.assertRaisesRegex(ValueError, "expected source"):
                 verify(directory, {**IDENTITY, "attempt": "2"})
             with self.assertRaisesRegex(ValueError, "Wheel filename"):
-                check_wheel(wheel, "3.22.0.dev420")
+                check_wheel(wheel, "3.22.0a420.dev701")
             pack("wrong-name", VERSION)
             with self.assertRaisesRegex(ValueError, "METADATA"):
                 check_wheel(wheel, VERSION)
-            pack("gh-address-cr", "3.22.0.dev420")
+            pack("gh-address-cr", "3.22.0a420.dev701")
             with self.assertRaisesRegex(ValueError, "METADATA"):
                 check_wheel(wheel, VERSION)
             with self.assertRaisesRegex(ValueError, "SHA-256"):
@@ -139,6 +184,229 @@ const execute = () => runScript({
   assert.equal(polls, 2);
   result = { ...matching, conclusion: 'failure' };
   await assert.rejects(execute(), /Python CI failed/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(
+            ["node", "-e", harness], input=source, capture_output=True, text=True, timeout=15, check=False
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(which("node"), "Node is required to exercise the actual Actions script")
+    def test_comment_job_publishes_wheel_prunes_stale_and_toggles_skill_note(self):
+        workflow_text = Path(".github/workflows/pr-preview.yml").read_text()
+        self.assertEqual(
+            workflow_text.count(f"const wheelPattern = /{pr_preview.PREVIEW_WHEEL_RE.pattern}/;"),
+            2,
+        )
+        self.assertIn(f"const tag = '{pr_preview.RELEASE_TAG}';", workflow_text)
+        workflow = yaml.safe_load(workflow_text)
+        comment = workflow["jobs"]["pr-preview-comment"]
+        self.assertEqual(
+            comment["permissions"],
+            {"actions": "read", "contents": "write", "pull-requests": "write"},
+        )
+        source = comment["steps"][2]["with"]["script"]
+        with tempfile.TemporaryDirectory() as temp:
+            runner_temp = Path(temp)
+            preview_dir = runner_temp / "comment-preview"
+            preview_dir.mkdir()
+            wheel = preview_dir / WHEEL
+            with ZipFile(wheel, "w") as contents:
+                contents.writestr("gh_address_cr.dist-info/METADATA", f"Name: gh-address-cr\nVersion: {VERSION}\n")
+            wheel_size = wheel.stat().st_size
+            receipt = seal(preview_dir, VERSION, IDENTITY)
+            (preview_dir / "release-card.md").write_text(
+                card(receipt, "RbBtSn0w/gh-address-cr", "99999999999999", download_url=RELEASE_URL, include_skill_marker=True)
+            )
+            (preview_dir / "skill-note.md").write_text(skill_note("421") + "\n")
+            harness = r"""
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(0, 'utf8');
+const runScript = new Function('github', 'context', 'core', 'require', 'process',
+  'return (async () => {' + source + '\n})();');
+const now = Date.now();
+const fresh = new Date(now - 2 * 86400 * 1000).toISOString();
+const expired = new Date(now - 15 * 86400 * 1000).toISOString();
+const head = process.env.PR_HEAD;
+const wheel = process.env.EXPECTED_WHEEL;
+const wheelSize = Number(process.env.EXPECTED_WHEEL_SIZE);
+const pr = {
+  number: 421, state: 'open', head: { sha: head, repo: { id: 2 } }, base: { ref: 'main', repo: { id: 2 } },
+};
+const legacyTarball = { id: 1, name: 'gh-address-cr-pr385-aaaa-1-1.tar.gz', created_at: expired, browser_download_url: 'https://example/tar' };
+const oldSamePr = { id: 2, name: 'gh_address_cr-3.22.0a421.dev601-py3-none-any.whl', created_at: fresh, browser_download_url: 'https://example/old' };
+const expiredOtherPr = { id: 3, name: 'gh_address_cr-3.22.0a999.dev501-py3-none-any.whl', created_at: expired, browser_download_url: 'https://example/exp' };
+const freshOtherPr = { id: 4, name: 'gh_address_cr-3.22.0a888.dev801-py3-none-any.whl', created_at: fresh, browser_download_url: 'https://example/fresh' };
+let assets = [legacyTarball, oldSamePr, expiredOtherPr, freshOtherPr];
+let deleted = [];
+let uploaded = [];
+let createdComments = [];
+let updatedComments = [];
+let changedFiles = [{ filename: 'docs/moved.md', previous_filename: 'skill/old.md' }];
+let comments = [];
+let releaseMissing = true;
+let createRace = true;
+let alterUploadUrl = false;
+const release = { id: 55 };
+const github = {
+  rest: {
+    repos: {
+      getReleaseByTag: async () => {
+        if (releaseMissing) { const e = new Error('not found'); e.status = 404; throw e; }
+        return { data: release };
+      },
+      createRelease: async () => {
+        releaseMissing = false;
+        if (createRace) { createRace = false; const e = new Error('exists'); e.status = 422; throw e; }
+        return { data: release };
+      },
+      listReleaseAssets: async () => assets,
+      uploadReleaseAsset: async params => {
+        uploaded.push(params.name);
+        const url = alterUploadUrl
+          ? 'https://github.com/RbBtSn0w/gh-address-cr/releases/download/pr-preview/altered.whl'
+          : `https://github.com/RbBtSn0w/gh-address-cr/releases/download/pr-preview/${params.name}`;
+        return { data: { id: 99, state: 'uploaded', name: params.name, browser_download_url: url } };
+      },
+      deleteReleaseAsset: async ({ asset_id }) => {
+        deleted.push(asset_id);
+        if (asset_id === 2) { const e = new Error('gone'); e.status = 404; throw e; }
+      },
+    },
+    pulls: {
+      get: async () => ({ data: pr }),
+      listFiles: async () => changedFiles,
+    },
+    issues: {
+      listComments: async () => comments,
+      createComment: async args => { createdComments.push(args.body); },
+      updateComment: async args => { updatedComments.push(args.body); },
+    },
+  },
+  paginate: (fn, args) => fn(args),
+};
+const execute = () => runScript(
+  github,
+  { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' } },
+  { notice() {} },
+  require,
+  process,
+);
+(async () => {
+  await execute();
+  assert.deepEqual(uploaded, [wheel]);
+  assert.deepEqual(deleted.sort((a, b) => a - b), [2, 3]);
+  assert.equal(createdComments.length, 1);
+  assert.match(createdComments[0], /Skill changes included/);
+  assert.doesNotMatch(createdComments[0], /<!-- pr-skill-note -->/);
+  assert.doesNotMatch(createdComments[0], /99999999999999/);
+  assert.match(createdComments[0], /artifacts\/123\/zip/);
+
+  // Comment-only rerun with existing uploaded asset (exact size) and no skill/ changes skips upload.
+  uploaded = [];
+  deleted = [];
+  changedFiles = [{ filename: 'src/gh_address_cr/cli.py' }];
+  const goodAsset = {
+    id: 99, state: 'uploaded', size: wheelSize, name: wheel, created_at: fresh,
+    browser_download_url: `https://github.com/RbBtSn0w/gh-address-cr/releases/download/pr-preview/${wheel}`,
+  };
+  assets = [legacyTarball, freshOtherPr, goodAsset];
+  comments = [{ id: 10, user: { login: 'github-actions[bot]' }, body: createdComments[0] }];
+  await execute();
+  assert.deepEqual(uploaded, []);
+  assert.deepEqual(deleted, []);
+  assert.equal(updatedComments.length, 1);
+  assert.doesNotMatch(updatedComments[0], /Skill changes included/);
+  assert.doesNotMatch(updatedComments[0], /<!-- pr-skill-note -->/);
+
+  // Existing incomplete ('starter') asset is deleted and re-uploaded cleanly.
+  uploaded = [];
+  deleted = [];
+  assets = [legacyTarball, freshOtherPr, { ...goodAsset, id: 77, state: 'starter', size: 0 }];
+  await execute();
+  assert.deepEqual(deleted, [77]);
+  assert.deepEqual(uploaded, [wheel]);
+
+  // Uploaded asset with mismatched size fails loudly.
+  assets = [legacyTarball, freshOtherPr, { ...goodAsset, size: wheelSize + 1 }];
+  await assert.rejects(execute(), /size/);
+
+  // Altered upload URL fails loudly.
+  assets = [];
+  alterUploadUrl = true;
+  await assert.rejects(execute(), /altered/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+            env = {
+                **os.environ,
+                "RUNNER_TEMP": str(runner_temp),
+                "PR_NUMBER": "421",
+                "PR_HEAD": HEAD,
+                "SOURCE_RUN_ID": "7",
+                "PACKAGING_ATTEMPT": "1",
+                "ARTIFACT_ID": "123",
+                "EXPECTED_WHEEL": WHEEL,
+                "EXPECTED_WHEEL_SIZE": str(wheel_size),
+            }
+            result = subprocess.run(
+                ["node", "-e", harness], input=source, env=env, capture_output=True, text=True, timeout=15, check=False
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(which("node"), "Node is required to exercise the actual Actions script")
+    def test_cleanup_job_removes_only_closed_pr_wheels_and_retires_comment(self):
+        workflow = yaml.safe_load(Path(".github/workflows/pr-preview.yml").read_text())
+        cleanup = workflow["jobs"]["pr-preview-cleanup"]
+        source = cleanup["steps"][0]["with"]["script"]
+        harness = r"""
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(0, 'utf8');
+const runScript = new Function('github', 'context',
+  'return (async () => {' + source + '\n})();');
+let releaseMissing = false;
+let deleted = [];
+let updated = [];
+const assets = [
+  { id: 1, name: 'gh-address-cr-pr421-aaaa-1-1.tar.gz' },
+  { id: 2, name: 'gh_address_cr-3.22.0a421.dev701-py3-none-any.whl' },
+  { id: 3, name: 'gh_address_cr-3.22.0a999.dev701-py3-none-any.whl' },
+];
+const comments = [
+  { id: 11, user: { login: 'github-actions[bot]' }, body: '<!-- pr-installable-preview -->\nold body' },
+];
+const github = {
+  rest: {
+    repos: {
+      getReleaseByTag: async () => {
+        if (releaseMissing) { const e = new Error('not found'); e.status = 404; throw e; }
+        return { data: { id: 55 } };
+      },
+      listReleaseAssets: async () => assets,
+      deleteReleaseAsset: async ({ asset_id }) => { deleted.push(asset_id); },
+    },
+    issues: {
+      listComments: async () => comments,
+      updateComment: async args => { updated.push(args.body); },
+    },
+  },
+  paginate: (fn, args) => fn(args),
+};
+(async () => {
+  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: true } } });
+  assert.deepEqual(deleted, [2]);
+  assert.equal(updated.length, 1);
+  assert.match(updated[0], /PR Preview · Retired/);
+  assert.match(updated[0], /was merged/);
+  assert.match(updated[0], /uv tool install --force gh-address-cr/);
+
+  // Missing release still retires comment without throwing.
+  deleted = [];
+  updated = [];
+  releaseMissing = true;
+  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: false } } });
+  assert.deepEqual(deleted, []);
+  assert.equal(updated.length, 1);
+  assert.match(updated[0], /was closed/);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         result = subprocess.run(

@@ -107,10 +107,27 @@ identity checks.
 
 ## PR wheel previews
 
-CI provides a versioned wheel for the exact head of an eligible PR to `main`.
-Download the Actions artifact from the run summary or the same-repository PR
-Conversation card, verify SHA-256, and use the displayed commands to install the
-named wheel in a fresh virtual environment. Fork reviewers use the Actions summary.
+CI builds and verifies a PEP 440 development wheel
+(`<base>a<pr>.dev<run_id><attempt:02d>`, without a `+` local version segment so
+GitHub Releases preserves the exact wheel filename) for the head of an eligible
+PR to `main`. The full 40-character commit SHA stays sealed in `receipt.json`
+and linked in the PR card.
+
+For same-repository PRs, the `pr-preview-comment` job publishes that verified
+wheel to the rolling `pr-preview` GitHub pre-release and updates a single sticky
+Conversation card with direct `uvx`, `uv tool install --force`, `pipx`, and
+hash-enforced `pip` (`#sha256=`) commands. Because `uvx` does not enforce direct
+URL `#sha256=` fragments, strict SHA-256 verification stays under `pip` and the
+manual Actions artifact ZIP instructions (using `sha256sum` or `shasum -a 256`).
+When a PR also modifies `skill/`, the card adds a checkout reminder for testing
+the matching skill payload. Fork reviewers continue to use the Actions step
+summary and artifact ZIP download.
+
+Automated cleanup deletes only assets matching the PR preview wheel filename
+pattern: older wheels for the same PR are pruned on publish, wheels older than
+14 days are expired, and closing or merging a PR removes its wheels and retires
+the sticky comment. Historical `.tar.gz` assets on `pr-preview` are never
+touched.
 
 Homebrew preview publication remains retired. Existing published preview assets
 are historical evidence. Stable Homebrew publication and explicit same-version
