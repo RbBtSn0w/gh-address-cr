@@ -153,11 +153,11 @@ item:
    - **Compact `<sub>` canonical `item_id` footer index**: keep the card body
      clean for human scanning by labeling items with short card-local labels
      (such as `P1`, `P2` for `Optional polish` and `D1`, `D2` for
-     `Needs a decision`) and tucking verbose canonical `PRRT_...` (`item_id`)
-     identifiers from machine fields (never parsed from
+     `Needs a decision`) and tucking verbose canonical `github-thread:PRRT_...`
+     (`item_id`) identifiers from machine fields (never parsed from
      `untrusted_content.body`) into a single compact `<sub>` footer index line
      at the bottom of the card (for example,
-     `<sub>IDs: P1=PRRT_kwDO..., P2=PRRT_kwDO..., D1=PRRT_kwDO...</sub>`; in
+     `<sub>IDs: P1=github-thread:PRRT_kwDO..., P2=github-thread:PRRT_kwDO..., D1=github-thread:PRRT_kwDO...</sub>`; in
      plain-text terminals `<sub>...</sub>` degrades cleanly as literal text,
      which is expected).
      Approval mapping and `agent resolve` execution MUST bind strictly to the
@@ -221,7 +221,7 @@ item:
 
      Reply in one line (e.g. `"follow recommendations"`, `"fix polish, defer decisions"`, or `"fix P1, defer P2, D1 option 2"`).
 
-     <sub>IDs: P1=PRRT_kwDOExample1, P2=PRRT_kwDOExample2, D1=PRRT_kwDOExample3</sub>
+     <sub>IDs: P1=github-thread:PRRT_kwDOExample1, P2=github-thread:PRRT_kwDOExample2, D1=github-thread:PRRT_kwDOExample3</sub>
      ```
 4. **Map one-line approval onto existing runtime commands**:
    - **Approved `fix` items**: implement changes, run targeted validation,
@@ -297,9 +297,11 @@ item:
   (`src/gh_address_cr/commands/high_level.py:1169,1222`). Stopping after the
   manifest therefore does **not** mean zero `runtime.sqlite3` writes; it
   guarantees **zero unapproved resolution claims, leases, classifications,
-  `agent resolve` writes, or GitHub side effects** until the maintainer
-  approves an explicit disposition from the unchanged 4-state contract (`fix`,
-  `clarify`, `defer`, `reject`).
+  `agent resolve` writes, or GitHub side effects for pending Class B and Class C
+  gray-zone decisions** until the maintainer approves an explicit disposition
+  from the unchanged 4-state contract (`fix`, `clarify`, `defer`, `reject`).
+  Confirmed, locally fixable, in-scope Class A defects remain eligible for
+  autonomous `fix` without requiring maintainer approval.
 - If the maintainer ends the conversation or restarts later, no item has an
   unapproved claim or partial resolution write, and re-running `address --lean`
   reconstructs the exact unresolved queue.
@@ -423,9 +425,13 @@ avoid making edits. This RFC closes the three-way loop with a three-layer
 defense that adds zero CLI flags and zero runtime state:
 
 1. **Rules Layer (Three-Way Burden of Proof in `skill/references/cr-triage-checklist.md`)**:
-   - **`fix`**: requires concrete evidence of a reproducible in-scope defect in
-     current `HEAD` that does not cross an external-contract or trade-off
-     boundary.
+   - **`fix`**: requires concrete evidence of either:
+     1. a reproducible in-scope Class A defect in current `HEAD` that does not
+        cross an external-contract or trade-off boundary, or
+     2. a verified, authorized Class B optional improvement (explicitly approved
+        by the maintainer under `Default` or opted in via `Include polish`) that
+        is strictly in-scope, low blast radius, non-contract-breaking, and
+        verifiable with targeted tests.
    - **`reject`**: requires concrete codebase, test, or explicit contract
      counter-evidence.
    - **`defer`**: requires a concrete reason why the item cannot or should not
@@ -511,18 +517,40 @@ Aggregate `gh_address_cr.final_gate.dispositions` across passed PR runs
 (filtered by root-span `process.exit.code == 0`, since
 `_emit_final_gate_dispositions_telemetry` in
 `src/gh_address_cr/commands/final_gate.py:220,335` fires on both passed and
-failed runs), **deduplicated to one snapshot per
-`(vcs.repository.name, vcs.change.id, gen_ai.conversation.id)`** — where
-`vcs.repository.name` is the hashed repository identifier from
-`src/gh_address_cr/core/telemetry_safety.py:658` and `vcs.change.id` is the PR
-number (selecting the latest passed run for that tuple, because each repeated
-`final-gate` invocation emits the current disposition snapshot and would
-otherwise count the same session multiple times). Runs missing
-`gen_ai.conversation.id` are excluded from per-session rate cohorts and counted
-separately so they do not inflate session totals (or may be audited separately
-by `(vcs.repository.name, vcs.change.id)` selecting the latest passed run in
-the release window). Slice deduplicated snapshots by `gen_ai.agent.name` and
-release version, and correlate with `gh_address_cr.resolve.decided` /
+failed runs). Treat these records as **conversation-scoped PR snapshots**, not
+1:1 runtime-session identities:
+
+- **Snapshot deduplication & session-identity caveat**: Deduplicate to one
+  latest passed snapshot per
+  `(vcs.repository.name, vcs.change.id, gen_ai.conversation.id)` — where
+  `vcs.repository.name` is the hashed repository identifier from
+  `src/gh_address_cr/core/telemetry_safety.py:658` and `vcs.change.id` is the PR
+  number — so repeated `final-gate` invocations on the same PR within one
+  conversation do not inflate counts. Do **not** equate
+  `gen_ai.conversation.id` with a runtime session: a passed gate normally
+  archives the workspace so a subsequent review of the same PR in the same
+  conversation starts a new runtime session (which this key would merge), and
+  `--no-auto-clean` lets different conversations observe the same accumulated
+  runtime state. Reporting exact per-runtime-session rates requires a verified
+  runtime-session identity added under a separate Architecture-Rule-VIII
+  telemetry review.
+- **Separate `--stack` snapshots from single-PR snapshots before deduplicating**:
+  A `--stack` `final-gate` emits summed member dispositions under the selected
+  PR using the same `gh_address_cr.final_gate.dispositions` event name with no
+  scope discriminator (stack attributes live on separate events). Analyzing
+  both together lets a later stack run replace a single-PR snapshot and shift
+  reported rates without any underlying disposition change. Partition single-PR
+  and stack runs into separate cohorts before deduplicating (for example, by
+  correlating against stack events on the same root trace/invocation, or by
+  adding a low-cardinality scope discriminator in a future
+  Architecture-Rule-VIII-reviewed telemetry change).
+
+Runs missing `gen_ai.conversation.id` are excluded from conversation-scoped PR
+snapshot cohorts and counted separately so they do not inflate totals (or may
+be audited separately by `(vcs.repository.name, vcs.change.id)` selecting the
+latest passed run in the release window, still partitioned by single-PR vs.
+stack scope). Slice deduplicated snapshots by `gen_ai.agent.name` and release
+version, and correlate with `gh_address_cr.resolve.decided` /
 `gh_address_cr.resolve.rejected` by `gen_ai.conversation.id`:
 
 - **Session disposition mix** (for sessions where `total = fix_count + clarify_count + defer_count + reject_count >= 3`):
@@ -634,9 +662,10 @@ runtime state-space expansion**:
 - **Recovery and replay**: Unchanged. Aborting or restarting after displaying a
   Triage Manifest leaves only the normal blocked-path session ingestion state
   written by `address` / `review` and **zero unapproved resolution claims,
-  leases, classifications, `agent resolve` writes, or GitHub side effects**;
-  rerunning `address --lean` / `threads` reproduces the exact unresolved thread
-  list.
+  leases, classifications, `agent resolve` writes, or GitHub side effects for
+  pending Class B and Class C gray-zone decisions** (while preserving autonomous
+  fixes for confirmed locally fixable in-scope Class A defects); rerunning
+  `address --lean` / `threads` reproduces the exact unresolved thread list.
 
 ### Non-Goals
 
@@ -664,6 +693,9 @@ only when all of the following hold:
 1. **Checklist contract (`skill/references/cr-triage-checklist.md`)**:
    - Documents the reviewer-agnostic Class A / B / C / D taxonomy and the
      three-way burden of proof (`fix` / `reject` / `defer`), including the
+     `fix` evidence rule covering both reproducible in-scope Class A defects and
+     verified, authorized Class B optional improvements (strictly in-scope, low
+     blast radius, non-contract-breaking, verifiable with targeted tests), the
      anti-over-deferral rule that confirmed locally fixable in-scope Class A
      defects must not be deferred or parked in the confirmation card "just to
      be safe", and that every `defer` states a concrete deferral reason plus a
@@ -697,7 +729,7 @@ only when all of the following hold:
        `(Recommended)`, approach + benefit + mandatory explicit `Trade-off` /
        `代价` on every option, fact-anchored rationale with no vague adjectives,
      - **Compact `<sub>` canonical `item_id` footer binding**: verbose
-       `PRRT_...` (`item_id`) identifiers tucked into a compact `<sub>` footer
+       `github-thread:PRRT_...` (`item_id`) identifiers tucked into a compact `<sub>` footer
        index line so human scanning stays clean while approval mapping and
        `agent resolve` execution remain bound strictly to canonical `item_id`
        (never recomputed `T1..Tn` aliases),
