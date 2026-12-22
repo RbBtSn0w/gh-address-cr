@@ -397,6 +397,45 @@ class PrimaryActionProjectionTests(unittest.TestCase):
         self.assertTrue(attrs["gh_address_cr.primary_action.executable"])
         self.assertEqual(attrs["gh_address_cr.primary_action.commands_to_first_action"], 1)
 
+    def test_emit_native_summary_human_renders_both_primary_action_options(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        from gh_address_cr.commands.high_level import _emit_native_summary
+
+        summary = {
+            "repo": "octo/example",
+            "pr_number": "77",
+            "status": "BLOCKED",
+            "reason_code": "WAITING_FOR_SIMPLE_ADDRESS",
+            "next_action": "Evaluate thread.",
+            "primary_action": {
+                "kind": "resolve",
+                "command": None,
+                "item_id": "github-thread:1",
+                "why_now": "Evaluate first.",
+                "requires_human": False,
+                "options": {
+                    "resolve_fix": "gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition fix",
+                    "resolve_decline_item": "gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition <clarify|defer|reject> --why <text>",
+                },
+            },
+        }
+        buf = io.StringIO()
+        with (
+            patch("gh_address_cr.commands.high_level._persist_machine_summary"),
+            contextlib.redirect_stdout(buf),
+        ):
+            _emit_native_summary(summary, human=True)
+        out = buf.getvalue()
+        self.assertIn("Next: resolve", out)
+        self.assertIn("- resolve_fix: gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition fix", out)
+        self.assertIn(
+            "- resolve_decline_item: gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition <clarify|defer|reject> --why <text>",
+            out,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

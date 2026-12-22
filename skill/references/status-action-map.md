@@ -9,7 +9,7 @@ the agent produces by doing the work: `<sha>`, `<paths>`, `<text>`, `<why>`,
 `<clarify|defer|reject>`, and `<cmd=passed>`. For an unclassified unresolved
 GitHub review thread, `primary_action.command` is `null` so the runtime does
 not pre-select `fix`: read the review comment, evaluate it with
-`cr-triage-checklist.md`, then choose symmetrically between
+`references/cr-triage-checklist.md`, then choose symmetrically between
 `primary_action.options.resolve_fix` and
 `primary_action.options.resolve_decline_item` (or pause for maintainer approval
 on contract/trade-off changes). Once an item already has an explicit triage

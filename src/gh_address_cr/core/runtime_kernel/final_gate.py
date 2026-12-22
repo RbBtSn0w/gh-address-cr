@@ -384,12 +384,32 @@ def _state(item: Mapping[str, Any]) -> str:
     return str(item.get("state") or item.get("status") or "").lower()
 
 
+_LOCAL_STATE_TO_DISPOSITION = {
+    "fixed": "fix",
+    "clarify": "clarify",
+    "defer": "defer",
+    "reject": "reject",
+}
+_LOCAL_STATUS_TO_DISPOSITION = {
+    "CLOSED": "fix",
+    "CLARIFIED": "clarify",
+    "DEFERRED": "defer",
+    "DROPPED": "reject",
+}
+
+
 def _item_disposition(item: Mapping[str, Any]) -> str | None:
     accepted = item.get("accepted_response")
     classification = item.get("classification_evidence")
+    local_resolution: str | None = None
+    if _item_kind(item) != "github_thread" and item.get("handled") is True:
+        local_resolution = _LOCAL_STATE_TO_DISPOSITION.get(str(item.get("state") or "").strip().lower())
+        if local_resolution is None:
+            local_resolution = _LOCAL_STATUS_TO_DISPOSITION.get(str(item.get("status") or "").strip().upper())
     candidates = (
         item.get("publish_resolution"),
         accepted.get("resolution") if isinstance(accepted, Mapping) else None,
+        local_resolution,
         classification.get("classification") if isinstance(classification, Mapping) else None,
         item.get("decision"),
     )

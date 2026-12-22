@@ -805,6 +805,9 @@ def _emit_native_summary(summary: dict, *, human: bool) -> None:
         print(f"Next: {action['kind']}")
         if action.get("command"):
             print(action["command"])
+        elif action.get("options"):
+            for option_name, option_command in action["options"].items():
+                print(f"- {option_name}: {option_command}")
         print(action["why_now"])
         return
     write_json_summary(summary)

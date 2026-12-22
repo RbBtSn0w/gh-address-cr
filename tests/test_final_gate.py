@@ -1602,3 +1602,33 @@ class FinalGateTestCase(unittest.TestCase):
                 "gh_address_cr.disposition.reject_count": 3,
             },
         )
+
+    def test_disposition_counts_prefer_accepted_local_resolution_over_classification(self):
+        session = {
+            "repo": "octo/example",
+            "pr_number": "77",
+            "items": {
+                "local-finding:1": {
+                    "item_id": "local-finding:1",
+                    "item_kind": "local_finding",
+                    "state": "reject",
+                    "status": "DROPPED",
+                    "blocking": False,
+                    "handled": True,
+                    "classification_evidence": {"classification": "fix"},
+                },
+                "local-finding:2": {
+                    "item_id": "local-finding:2",
+                    "item_kind": "local_finding",
+                    "state": "fixed",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "handled": True,
+                    "classification_evidence": {"classification": "defer"},
+                    "validation_evidence": [{"command": "pytest", "result": "passed"}],
+                },
+            },
+        }
+        result = self.evaluate(session)
+        self.assertTrue(result.passed)
+        self.assertEqual(result.resolved_disposition_counts(), {"fix": 1, "clarify": 0, "defer": 0, "reject": 1})
