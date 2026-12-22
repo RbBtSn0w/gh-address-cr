@@ -129,21 +129,19 @@ def record_validation_command_telemetry(
             if execution_id in seen_ids:
                 _emit_validation_dedup_event("batch")
                 continue
-            if telemetry.has_execution_id(execution_id):
-                seen_ids.add(execution_id)
-                _emit_validation_dedup_event("session")
-                continue
             seen_ids.add(execution_id)
 
             exit_code = _validation_result_exit_code(val_cmd.get("result"))
             start_val, end_val = _validation_timing_bounds(val_cmd, time.time)
-            telemetry.record(
+            recorded = telemetry.record_if_absent(
                 command=cmd_label,
                 start_time=start_val,
                 end_time=end_val,
                 exit_code=exit_code,
                 execution_id=execution_id,
             )
+            if not recorded:
+                _emit_validation_dedup_event("session")
         except Exception:
             continue
 

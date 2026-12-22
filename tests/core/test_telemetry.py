@@ -3851,6 +3851,34 @@ class TestTelemetry(unittest.TestCase):
                 self.assertNotIn("deadbeef", serialized)
                 self.assertNotIn("pytest", serialized)
 
+    @patch("gh_address_cr.core.telemetry.core_paths.state_dir")
+    def test_record_if_absent_is_atomic_under_concurrency(self, state_dir):
+        import concurrent.futures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir.return_value = Path(tmp)
+            tracker = SessionTelemetry.get_instance()
+            tracker.configure_context("octo/example", "77")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                futures = [
+                    pool.submit(
+                        tracker.record_if_absent,
+                        "pytest",
+                        100.0,
+                        102.0,
+                        0,
+                        execution_id="val:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    )
+                    for _ in range(8)
+                ]
+                outcomes = [future.result() for future in futures]
+
+            self.assertEqual(outcomes.count(True), 1)
+            self.assertEqual(outcomes.count(False), 7)
+            self.assertTrue(tracker.has_execution_id("val:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+            self.assertEqual(len(tracker.metrics), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

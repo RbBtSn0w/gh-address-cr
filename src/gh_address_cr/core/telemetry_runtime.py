@@ -124,6 +124,7 @@ class SessionTelemetry:
 
     def __init__(self) -> None:
         self._metrics: list[ExecutionMetric] = []
+        self._execution_ids: set[str] = set()
         self.telemetry_file: Path | None = None
         self._loaded_files: set[Path] = set()
         self._pending_files: list[Path] = []
@@ -162,6 +163,7 @@ class SessionTelemetry:
 
     def configure_context(self, repo: str, pr_number: str) -> None:
         self._metrics.clear()
+        self._execution_ids.clear()
         self._loaded_files.clear()
         self._pending_files.clear()
         self.paths = core_paths.SessionPaths(repo, pr_number)
@@ -193,6 +195,7 @@ class SessionTelemetry:
                     if metric is not None:
                         loaded_metrics.append(metric)
             self._metrics.extend(loaded_metrics)
+            self._execution_ids.update(metric.execution_id for metric in loaded_metrics if metric.execution_id)
         except OSError:
             return
 
@@ -225,7 +228,40 @@ class SessionTelemetry:
         if not execution_id:
             return False
         with self._record_lock:
-            return any(metric.execution_id == execution_id for metric in self.metrics)
+            _ = self.metrics
+            return execution_id in self._execution_ids
+
+    def record_if_absent(
+        self,
+        command: str,
+        start_time: float,
+        end_time: float,
+        exit_code: int,
+        *,
+        execution_id: str,
+        pid: int | None = None,
+        persistence_ms: float | None = None,
+        lock_wait_ms: float | None = None,
+        outcome: str | None = None,
+    ) -> bool:
+        """Atomically record a metric unless its execution_id is already present."""
+        with self._record_lock:
+            if execution_id:
+                _ = self.metrics
+                if execution_id in self._execution_ids:
+                    return False
+            self._record_locked(
+                command=command,
+                start_time=start_time,
+                end_time=end_time,
+                exit_code=exit_code,
+                pid=pid,
+                execution_id=execution_id,
+                persistence_ms=persistence_ms,
+                lock_wait_ms=lock_wait_ms,
+                outcome=outcome,
+            )
+            return True
 
     def record(
         self,
@@ -288,6 +324,8 @@ class SessionTelemetry:
         # metric in memory now only when it was not persisted, so it is never lost or doubled.
         if not self._pending_files or not persisted:
             self._metrics.append(metric)
+        if metric.execution_id:
+            self._execution_ids.add(metric.execution_id)
 
     def _last_metric(self) -> ExecutionMetric | None:
         if not self._pending_files:
