@@ -9,8 +9,10 @@ agent_protocol.py, workflow.py, workflow_matching.py, and commands/agent.py.
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import re
-from typing import Any
+from typing import Any, Callable
 
 from gh_address_cr.core.errors import WorkflowError
 from gh_address_cr.core.severity import first_scene_item_severity
@@ -23,11 +25,84 @@ from gh_address_cr.core.utils import (
 from gh_address_cr.core.validation_evidence import validation_result_is_success
 
 
+def _canonical_timing_token(value: Any) -> str:
+    if value is None:
+        return ""
+    try:
+        numeric = float(value)
+        if math.isfinite(numeric):
+            return f"{numeric:.6f}"
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip()
+
+
+def _validation_execution_id(
+    cmd_label: str,
+    cmd_name: str,
+    val_cmd: dict[str, Any],
+    *,
+    commit_hash: str | None,
+) -> str:
+    payload = [
+        cmd_label,
+        _validation_command_fingerprint(cmd_name),
+        str(val_cmd.get("result") or "").strip().lower(),
+        _canonical_timing_token(val_cmd.get("duration")),
+        _canonical_timing_token(val_cmd.get("start_time")),
+        _canonical_timing_token(val_cmd.get("end_time")),
+        str(commit_hash or "").strip().lower(),
+    ]
+    digest = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return f"val:{digest[:32]}"
+
+
+def _validation_timing_bounds(val_cmd: dict[str, Any], now_fn: Callable[[], float]) -> tuple[float, float]:
+    dur = val_cmd.get("duration")
+    start = val_cmd.get("start_time")
+    end = val_cmd.get("end_time")
+    if start is not None and end is not None:
+        return float(start), float(end)
+    end_val = now_fn()
+    if dur is not None:
+        return end_val - float(dur), end_val
+    return end_val, end_val
+
+
+def _emit_validation_dedup_event(scope: str) -> None:
+    """Emit a low-cardinality, privacy-safe dedup event on the current span (fail-open)."""
+    try:
+        from gh_address_cr.core import otel_semconv
+        from gh_address_cr.otel_tracing import add_current_span_event
+
+        add_current_span_event(
+            otel_semconv.GH_ADDRESS_CR_TELEMETRY_VALIDATION_DEDUP_EVENT,
+            {otel_semconv.GH_ADDRESS_CR_TELEMETRY_DEDUP_SCOPE: scope},
+        )
+    except Exception:
+        return
+
+
+def _resolve_command_label(cmd_name: Any, shlex_mod: Any, command_label_fn: Any, is_inline_env_fn: Any) -> str | None:
+    if not isinstance(cmd_name, str):
+        return None
+    try:
+        argv = shlex_mod.split(cmd_name)
+    except ValueError:
+        return None
+    while argv and is_inline_env_fn(argv[0]):
+        argv.pop(0)
+    if not argv:
+        return None
+    return str(command_label_fn(argv))
+
+
 def record_validation_command_telemetry(
     session: dict[str, Any],
     validation_cmds: Any,
     *,
-    seen: set[tuple[str, str, str, str, str, str]] | None = None,
+    seen: set[str] | None = None,
+    commit_hash: str | None = None,
 ) -> None:
     if not isinstance(validation_cmds, list):
         return
@@ -42,62 +117,33 @@ def record_validation_command_telemetry(
     except Exception:
         return
 
-    if seen is None:
-        seen = set()
+    seen_ids = seen if seen is not None else set()
 
     for val_cmd in normalize_validation_command_records(validation_cmds):
         try:
             cmd_name = val_cmd.get("command")
-            if not isinstance(cmd_name, str):
+            cmd_label = _resolve_command_label(cmd_name, shlex, command_label, is_inline_env_assignment)
+            if cmd_label is None or not isinstance(cmd_name, str):
                 continue
-            try:
-                argv = shlex.split(cmd_name)
-            except ValueError:
+            execution_id = _validation_execution_id(cmd_label, cmd_name, val_cmd, commit_hash=commit_hash)
+            if execution_id in seen_ids:
+                _emit_validation_dedup_event("batch")
                 continue
-            while argv and is_inline_env_assignment(argv[0]):
-                argv.pop(0)
-            if not argv:
-                continue
-            cmd_label = command_label(argv)
-            dedupe_key = (
-                cmd_label,
-                _validation_command_fingerprint(cmd_name),
-                _dedupe_value(val_cmd.get("result")),
-                _dedupe_value(val_cmd.get("duration")),
-                _dedupe_value(val_cmd.get("start_time")),
-                _dedupe_value(val_cmd.get("end_time")),
-            )
-            if dedupe_key in seen:
-                continue
-            seen.add(dedupe_key)
+            seen_ids.add(execution_id)
 
             exit_code = _validation_result_exit_code(val_cmd.get("result"))
-            dur = val_cmd.get("duration")
-            start = val_cmd.get("start_time")
-            end = val_cmd.get("end_time")
-
-            if start is not None and end is not None:
-                start_val = float(start)
-                end_val = float(end)
-            elif dur is not None:
-                end_val = time.time()
-                start_val = end_val - float(dur)
-            else:
-                end_val = time.time()
-                start_val = end_val
-
-            telemetry.record(
+            start_val, end_val = _validation_timing_bounds(val_cmd, time.time)
+            recorded = telemetry.record_if_absent(
                 command=cmd_label,
                 start_time=start_val,
                 end_time=end_val,
                 exit_code=exit_code,
+                execution_id=execution_id,
             )
+            if not recorded:
+                _emit_validation_dedup_event("session")
         except Exception:
             continue
-
-
-def _dedupe_value(value: Any) -> str:
-    return "" if value is None else str(value)
 
 
 def _validation_command_fingerprint(command: str) -> str:

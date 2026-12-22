@@ -683,7 +683,7 @@ def _dispatch_stale_resolution(parsed: argparse.Namespace, *, now_dt: datetime |
         stale_only=True,
         severity=parsed.severity,
         severity_note=parsed.severity_note,
-        homogeneous_reason=parsed.why,
+        homogeneous_reason=str(parsed.why).strip(),
         publish=parsed.publish,
         now=now_dt,
     )

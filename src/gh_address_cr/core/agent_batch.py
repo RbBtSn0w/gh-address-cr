@@ -768,7 +768,7 @@ def submit_batch_action_response(
                 rejected_status=protocol_codes.BATCH_ACTION_REJECTED,
             )
 
-        telemetry_seen: set[tuple[str, str, str, str, str, str]] = set()
+        telemetry_seen: set[str] = set()
         accepted = [
             _batch_acceptance_payload(
                 response,
