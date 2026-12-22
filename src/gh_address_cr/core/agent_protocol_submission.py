@@ -560,6 +560,13 @@ def prepare_action_response_submission(
     }
 
 
+def _response_commit_hash(response: dict[str, Any]) -> str | None:
+    fix_reply = response.get("fix_reply")
+    if not isinstance(fix_reply, dict):
+        return None
+    return str(fix_reply.get("commit_hash") or "").strip() or None
+
+
 def accept_action_response_submission(
     session: dict[str, Any],
     ledger: EvidenceLedger,
@@ -568,7 +575,7 @@ def accept_action_response_submission(
     *,
     now: datetime,
     rejected_status: str = protocol_codes.ACTION_REJECTED,
-    telemetry_seen: set[tuple[str, str, str, str, str, str]] | None = None,
+    telemetry_seen: set[str] | None = None,
 ) -> Any:
     lease_id = str(prepared["lease_id"])
     lease = prepared["lease"]
@@ -624,7 +631,12 @@ def accept_action_response_submission(
         accept_lease(session, lease_id, now=now)
 
     if str(lease["role"]) == "verifier" and str(response["resolution"]) == "reject":
-        record_validation_command_telemetry(session, response.get("validation_commands") or [], seen=telemetry_seen)
+        record_validation_command_telemetry(
+            session,
+            response.get("validation_commands") or [],
+            seen=telemetry_seen,
+            commit_hash=_response_commit_hash(response),
+        )
         item["state"] = "open"
         item["blocking"] = True
         item["verification_rejection_note"] = response["note"]
@@ -648,7 +660,12 @@ def accept_action_response_submission(
 
     apply_response_to_item(item, response)
 
-    record_validation_command_telemetry(session, response.get("validation_commands") or [], seen=telemetry_seen)
+    record_validation_command_telemetry(
+        session,
+        response.get("validation_commands") or [],
+        seen=telemetry_seen,
+        commit_hash=_response_commit_hash(response),
+    )
 
     return ledger.append_event(
         session_id=str(session["session_id"]),

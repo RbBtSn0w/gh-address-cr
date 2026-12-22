@@ -769,7 +769,12 @@ def _runtime_events(paths: core_paths.SessionPaths) -> list[ExternalTelemetryEve
     tracker = SessionTelemetry()
     tracker.configure_file(paths.workspace_dir / "telemetry.jsonl")
     events: list[ExternalTelemetryEvent] = []
+    seen_validation_ids: set[str] = set()
     for metric in tracker.metrics:
+        if metric.execution_id.startswith("val:"):
+            if metric.execution_id in seen_validation_ids:
+                continue
+            seen_validation_ids.add(metric.execution_id)
         event_id = (
             metric.execution_id
             or uuid.uuid5(

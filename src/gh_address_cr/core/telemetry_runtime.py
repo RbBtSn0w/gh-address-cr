@@ -220,6 +220,13 @@ class SessionTelemetry:
         except (KeyError, TypeError, ValueError):
             return None
 
+    def has_execution_id(self, execution_id: str) -> bool:
+        """Return whether an execution_id is already recorded in this session."""
+        if not execution_id:
+            return False
+        with self._record_lock:
+            return any(metric.execution_id == execution_id for metric in self.metrics)
+
     def record(
         self,
         command: str,

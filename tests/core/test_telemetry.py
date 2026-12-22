@@ -2759,7 +2759,16 @@ class TestTelemetry(unittest.TestCase):
             self.assertEqual(tracker.metrics[4].command, "pytest")
             self.assertNotIn("_telemetry_validation_seen", session)
 
+            # Re-submitting the identical response in the same session is deduplicated via persisted execution_id.
             accept_action_response_submission(session, ledger, response, prepared, now=datetime.now(timezone.utc))
+            self.assertEqual(len(tracker.metrics), 5)
+            self.assertNotIn("_telemetry_validation_seen", session)
+
+            # A new commit produces distinct execution_ids and records the new validation run.
+            next_commit_response = {**response, "fix_reply": {"files": ["app.py"], "commit_hash": "next123"}}
+            accept_action_response_submission(
+                session, ledger, next_commit_response, prepared, now=datetime.now(timezone.utc)
+            )
             self.assertEqual(len(tracker.metrics), 10)
 
     @patch("gh_address_cr.core.agent_protocol_submission.submit_lease")
@@ -3697,6 +3706,151 @@ class TestTelemetry(unittest.TestCase):
             self.assertLessEqual(report["total_observed_duration_ms"], 1600)
             self.assertEqual(len(report["slowest_operations"]), 1)
             self.assertNotIn("TELEMETRY_TIMING_UNAVAILABLE", report["diagnostics"])
+
+    @patch("gh_address_cr.core.telemetry.core_paths.state_dir")
+    def test_reused_validation_command_deduplicated_across_invocations(self, state_dir):
+        from unittest.mock import MagicMock
+
+        from gh_address_cr.core.agent_protocol_submission import accept_action_response_submission
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir.return_value = Path(tmp)
+            ledger = MagicMock()
+            session = {
+                "session_id": "octo/example#77",
+                "items": {},
+                "leases": {},
+            }
+            with (
+                patch("gh_address_cr.core.agent_protocol_submission.submit_lease"),
+                patch("gh_address_cr.core.agent_protocol_submission.accept_lease"),
+            ):
+                for idx in range(3):
+                    SessionTelemetry.reset()
+                    tracker = SessionTelemetry.get_instance()
+                    tracker.configure_context("octo/example", "77")
+                    response = {
+                        "agent_id": "test-agent",
+                        "resolution": "fix",
+                        "note": f"fix thread {idx}",
+                        "fix_reply": {"files": ["app.js"], "commit_hash": "abc1234"},
+                        "validation_commands": ["npm test=passed@64189ms"],
+                    }
+                    prepared = {
+                        "lease_id": f"lease-{idx}",
+                        "lease": {"role": "fixer"},
+                        "item_id": f"github-thread:t-{idx}",
+                        "item": {"item_kind": "github_thread"},
+                        "expected_request_hash": f"hash-{idx}",
+                    }
+                    accept_action_response_submission(
+                        session,
+                        ledger,
+                        response,
+                        prepared,
+                        now=datetime.now(timezone.utc),
+                        telemetry_seen=None,
+                    )
+
+            self.assertNotIn("_telemetry_validation_seen", session)
+            report = build_efficiency_report("octo/example", "77")
+            self.assertEqual(report["total_events"], 1)
+            self.assertGreaterEqual(report["total_observed_duration_ms"], 64000)
+            self.assertLessEqual(report["total_observed_duration_ms"], 64500)
+            self.assertIn("npm test exceeded 60s threshold.", report["inefficiency_flags"])
+            self.assertFalse(any("(3 runs)" in flag for flag in report["inefficiency_flags"]))
+
+    @patch("gh_address_cr.core.telemetry.core_paths.state_dir")
+    def test_validation_dedup_distinguishes_commit_duration_and_result(self, state_dir):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir.return_value = Path(tmp)
+            tracker = SessionTelemetry.get_instance()
+            tracker.configure_context("octo/example", "77")
+
+            record_validation_command_telemetry({}, ["npm test=passed@64189ms"], commit_hash="abc1234")
+            # Different commit
+            record_validation_command_telemetry({}, ["npm test=passed@64189ms"], commit_hash="def5678")
+            # Different duration
+            record_validation_command_telemetry({}, ["npm test=passed@63500ms"], commit_hash="abc1234")
+            # Different result
+            record_validation_command_telemetry({}, ["npm test=failed@64189ms"], commit_hash="abc1234")
+
+            report = build_efficiency_report("octo/example", "77")
+            self.assertEqual(report["total_events"], 4)
+
+    @patch("gh_address_cr.core.telemetry.core_paths.state_dir")
+    def test_runtime_events_deduplicates_duplicate_validation_ids_on_read(self, state_dir):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir.return_value = Path(tmp)
+            telemetry_file = Path(tmp) / "octo__example" / "pr-77" / "telemetry.jsonl"
+            telemetry_file.parent.mkdir(parents=True, exist_ok=True)
+            row = json.dumps(
+                {
+                    "command": "npm test",
+                    "start_time": 100.0,
+                    "end_time": 164.189,
+                    "exit_code": 0,
+                    "is_retry": False,
+                    "pid": 123,
+                    "execution_id": "val:0123456789abcdef0123456789abcdef",
+                }
+            )
+            telemetry_file.write_text(f"{row}\n{row}\n", encoding="utf-8")
+
+            report = build_efficiency_report("octo/example", "77")
+            self.assertEqual(report["total_events"], 1)
+            self.assertGreaterEqual(report["total_observed_duration_ms"], 64000)
+            self.assertLessEqual(report["total_observed_duration_ms"], 64500)
+
+    @patch("gh_address_cr.core.telemetry.core_paths.state_dir")
+    def test_validation_dedup_emits_privacy_safe_otel_event(self, state_dir):
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir.return_value = Path(tmp)
+            exporter = InMemorySpanExporter()
+            provider = TracerProvider()
+            provider.add_span_processor(SimpleSpanProcessor(exporter))
+            tracer = provider.get_tracer("test_validation_dedup")
+
+            seen: set[str] = set()
+            secret_cmd = "pytest /Users/private/secret_repo/test_auth.py"
+            with tracer.start_as_current_span("gh-address-cr.cli"):
+                tracker = SessionTelemetry.get_instance()
+                tracker.configure_context("octo/example", "77")
+                record_validation_command_telemetry(
+                    {}, [f"{secret_cmd}=passed@1200ms"], seen=seen, commit_hash="deadbeef"
+                )
+                # Batch dedup (shared seen set)
+                record_validation_command_telemetry(
+                    {}, [f"{secret_cmd}=passed@1200ms"], seen=seen, commit_hash="deadbeef"
+                )
+                # Session dedup (fresh process / fresh seen set)
+                SessionTelemetry.reset()
+                tracker = SessionTelemetry.get_instance()
+                tracker.configure_context("octo/example", "77")
+                record_validation_command_telemetry(
+                    {}, [f"{secret_cmd}=passed@1200ms"], seen=None, commit_hash="deadbeef"
+                )
+
+            events = [
+                e
+                for e in exporter.get_finished_spans()[0].events
+                if e.name == "gh_address_cr.telemetry.validation_deduplicated"
+            ]
+            self.assertEqual(len(events), 2)
+            scopes = [dict(e.attributes or {}).get("gh_address_cr.telemetry.dedup_scope") for e in events]
+            self.assertEqual(scopes, ["batch", "session"])
+            for event in events:
+                attrs = dict(event.attributes or {})
+                self.assertEqual(set(attrs), {"gh_address_cr.telemetry.dedup_scope"})
+                serialized = json.dumps(attrs)
+                self.assertNotIn("secret_repo", serialized)
+                self.assertNotIn("deadbeef", serialized)
+                self.assertNotIn("pytest", serialized)
+
 
 if __name__ == "__main__":
     unittest.main()
