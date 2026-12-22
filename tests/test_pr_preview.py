@@ -18,7 +18,16 @@ from packaging.version import Version
 
 from gh_address_cr.otel_tracing import release_channel
 from scripts.release import pr_preview
-from scripts.release.pr_preview import card, check_wheel, seal, skill_note, verify, version_for
+from scripts.release.pr_preview import (
+    add_dev_entrypoint,
+    card,
+    check_wheel,
+    resolve_base_version,
+    seal,
+    skill_note,
+    verify,
+    version_for,
+)
 
 HEAD = "0123456" + "a" * 33
 VERSION = "3.22.0a421.dev701"
@@ -44,6 +53,40 @@ class PreviewWheelTests(unittest.TestCase):
             version_for("3.22.0", "421", HEAD, "0", "1")
         with self.assertRaises(ValueError):
             version_for("3.22.0", "421", HEAD, "7", "0")
+
+    def test_resolve_base_version_advances_past_latest_stable_tag(self):
+        tags = ["v3.24.1", "v3.25.0", "pr-preview", "v3.26.0rc1"]
+        base = resolve_base_version("3.22.0", tags)
+        self.assertEqual(base, "3.25.1")
+        preview = version_for(base, "438", HEAD, "51125440938", "1")
+        self.assertLess(Version("3.25.0"), Version(preview))
+        self.assertLess(Version(preview), Version("3.25.1"))
+        self.assertTrue(Version(preview).is_devrelease)
+        self.assertEqual(resolve_base_version("4.0.0", ["v3.25.0"]), "4.0.0")
+        self.assertEqual(resolve_base_version("3.22.0", []), "3.22.0")
+
+    def test_add_dev_entrypoint_is_idempotent_and_strict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            pyproject = Path(temp) / "pyproject.toml"
+            pyproject.write_text(
+                '[project.scripts]\ngh-address-cr = "gh_address_cr.__main__:main"\n',
+                encoding="utf-8",
+            )
+            add_dev_entrypoint(pyproject)
+            first = pyproject.read_text(encoding="utf-8")
+            self.assertIn('gh-address-cr-dev = "gh_address_cr.__main__:main"\n', first)
+            add_dev_entrypoint(pyproject)
+            self.assertEqual(pyproject.read_text(encoding="utf-8"), first)
+            pyproject.write_text('[project.scripts]\nother = "x:y"\n', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                add_dev_entrypoint(pyproject)
+            pyproject.write_text(
+                '[project.scripts]\ngh-address-cr = "gh_address_cr.__main__:main"\n'
+                'gh-address-cr-dev = "wrong:main"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                add_dev_entrypoint(pyproject)
 
     def test_check_installed_archive_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -75,6 +118,9 @@ class PreviewWheelTests(unittest.TestCase):
             rel_panel = card(receipt, "RbBtSn0w/gh-address-cr", "123", download_url=RELEASE_URL)
             self.assertIn(f'uvx --python 3.12 --from "{RELEASE_URL}" gh-address-cr --version', rel_panel)
             self.assertIn(f'uv tool install --force --python 3.12 "{RELEASE_URL}"', rel_panel)
+            self.assertIn("gh-address-cr-dev --version", rel_panel)
+            self.assertIn("rehash", rel_panel)
+            self.assertIn("which gh-address-cr", rel_panel)
             self.assertIn(f'pipx run --spec "{RELEASE_URL}" gh-address-cr --version', rel_panel)
             self.assertIn(f'"{RELEASE_URL}#sha256={receipt["sha256"]}"', rel_panel)
             self.assertNotIn("#sha256=", rel_panel.split("uvx --python 3.12 --from", 1)[1].splitlines()[0])
@@ -143,8 +189,12 @@ class PreviewWheelTests(unittest.TestCase):
         self.assertEqual(job["needs"], "verify-ci")
         self.assertEqual(job["env"]["DISABLE_TELEMETRY"], "1")
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
+        self.assertTrue(job["steps"][0]["with"]["fetch-tags"])
         self.assertEqual(job["steps"][1]["with"]["ref"], "${{ github.workflow_sha }}")
-        self.assertIn('helper="$tools/scripts/release/pr_preview.py"', job["steps"][4]["run"])
+        pack_run = job["steps"][4]["run"]
+        self.assertIn('helper="$tools/scripts/release/pr_preview.py"', pack_run)
+        self.assertIn('python "$helper" add-dev-entrypoint "$preview" --pyproject pyproject.toml', pack_run)
+        self.assertIn('test "$(venv/bin/gh-address-cr-dev --version)" = "gh-address-cr $version"', pack_run)
         source = workflow["jobs"]["verify-ci"]["steps"][0]["with"]["script"]
         harness = r"""
 const assert = require('node:assert/strict');

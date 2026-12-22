@@ -110,7 +110,12 @@ identity checks.
 CI builds and verifies a PEP 440 development wheel
 (`<base>a<pr>.dev<run_id><attempt:02d>`, without a `+` local version segment so
 GitHub Releases preserves the exact wheel filename) for the head of an eligible
-PR to `main`. The full 40-character commit SHA stays sealed in `receipt.json`
+PR to `main`. When the latest stable `vX.Y.Z` tag is at or ahead of
+`pyproject.toml`, `<base>` bumps that tag's patch component by one so preview
+wheels always sort above the latest published release. Preview wheels also
+register `gh-address-cr-dev` alongside `gh-address-cr` so reviewers can run the
+preview side by side with a Homebrew-installed `gh-address-cr` without PATH
+shadowing. The full 40-character commit SHA stays sealed in `receipt.json`
 and linked in the PR card.
 
 For same-repository PRs, the `pr-preview-comment` job publishes that verified

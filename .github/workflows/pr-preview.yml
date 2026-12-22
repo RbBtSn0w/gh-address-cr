@@ -73,6 +73,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: preview-source
+          fetch-tags: true
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -100,6 +101,7 @@ jobs:
           version="$(python "$helper" version "$preview")"
           python "$tools/scripts/set_package_version.py" --version "$version" \
             --pyproject pyproject.toml --init-file src/gh_address_cr/__init__.py
+          python "$helper" add-dev-entrypoint "$preview" --pyproject pyproject.toml
           python -m build --wheel --outdir "$preview"
           python "$helper" seal "$preview" --version "$version"
           wheel="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["file"])' "$preview/receipt.json")"
@@ -113,6 +115,7 @@ jobs:
             python -m venv venv
             venv/bin/python -m pip install "$preview/$wheel"
             test "$(venv/bin/gh-address-cr --version)" = "gh-address-cr $version"
+            test "$(venv/bin/gh-address-cr-dev --version)" = "gh-address-cr $version"
             venv/bin/gh-address-cr --help
             GH_ADDRESS_CR_TEST_RUNTIME=installed venv/bin/python -m unittest \
               tests.contract.test_installed_runtime_smoke_contract tests.contract.test_agent_journey_contract

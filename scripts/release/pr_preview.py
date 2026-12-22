@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import tomllib
+from collections.abc import Iterable
 from email.parser import BytesParser
 from pathlib import Path
 from zipfile import ZipFile
@@ -23,6 +25,60 @@ SKILL_NOTE_MARKER = "<!-- pr-skill-note -->"
 PREVIEW_WHEEL_RE = re.compile(
     r"^gh_address_cr-(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+a([1-9][0-9]*)\.dev[0-9]+-py3-none-any\.whl$"
 )
+
+
+STABLE_TAG_RE = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+)$")
+_DEV_SCRIPT_NAME = "gh-address-cr-dev"
+_PRIMARY_SCRIPT_LINE = 'gh-address-cr = "gh_address_cr.__main__:main"'
+_DEV_SCRIPT_LINE = f'{_DEV_SCRIPT_NAME} = "gh_address_cr.__main__:main"'
+
+
+def _git_stable_tags(repo_dir: Path) -> list[str]:
+    result = subprocess.run(
+        ["git", "tag", "-l", "v*"],
+        cwd=repo_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def resolve_base_version(manifest_version: str, stable_tags: Iterable[str]) -> str:
+    manifest_parsed = Version(manifest_version)
+    manifest_release = Version(".".join(map(str, manifest_parsed.release)))
+    parsed_tags: list[Version] = []
+    for tag in stable_tags:
+        if match := STABLE_TAG_RE.fullmatch(tag.strip()):
+            parsed_tags.append(Version(match.group(1)))
+    if not parsed_tags:
+        return manifest_version
+    latest_tag = max(parsed_tags)
+    if latest_tag >= manifest_release:
+        parts = list(latest_tag.release)
+        parts[-1] += 1
+        epoch = f"{manifest_parsed.epoch}!" if manifest_parsed.epoch else ""
+        return f"{epoch}{'.'.join(map(str, parts))}"
+    return manifest_version
+
+
+def add_dev_entrypoint(pyproject: Path) -> None:
+    text = pyproject.read_text(encoding="utf-8")
+    if _DEV_SCRIPT_LINE in text:
+        return
+    if re.search(rf"^{re.escape(_DEV_SCRIPT_NAME)}\s*=", text, flags=re.MULTILINE):
+        raise ValueError(f"Unexpected {_DEV_SCRIPT_NAME} entrypoint already present")
+    updated, count = re.subn(
+        rf"^{re.escape(_PRIMARY_SCRIPT_LINE)}$",
+        f"{_PRIMARY_SCRIPT_LINE}\n{_DEV_SCRIPT_LINE}",
+        text,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise ValueError(f"Expected exactly one '{_PRIMARY_SCRIPT_LINE}' entry in {pyproject}")
+    pyproject.write_text(updated, encoding="utf-8")
 
 
 def version_for(base: str, pr: str, head: str, run_id: str, attempt: str) -> str:
@@ -134,7 +190,10 @@ uvx --python 3.12 --from "{download_url}" gh-address-cr --version
 
 ```bash
 uv tool install --force --python 3.12 "{download_url}"
+gh-address-cr-dev --version
 ```
+
+Use `gh-address-cr-dev` to run this preview alongside a Homebrew-installed `gh-address-cr` without PATH shadowing (or run `hash -r` / `rehash` and check `which gh-address-cr`).
 {skill_section}
 <details>
 <summary>Other installers &amp; SHA-256 verification</summary>
@@ -246,9 +305,12 @@ SHA-256: `{digest}`
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("version", "seal", "verify", "card", "skill-note"))
+    parser.add_argument(
+        "command", choices=("version", "seal", "verify", "card", "skill-note", "add-dev-entrypoint")
+    )
     parser.add_argument("directory", type=Path)
     parser.add_argument("--version")
+    parser.add_argument("--pyproject", type=Path, default=Path("pyproject.toml"))
     parser.add_argument("--release-tag")
     parser.add_argument("--skill-changed", action="store_true")
     parser.add_argument("--skill-marker", action="store_true")
@@ -265,12 +327,13 @@ def main() -> int:
             raise ValueError("Invalid Python CI run ID")
         identity["ciRunId"] = checks_run_id
     if args.command == "version":
-        manifest = tomllib.loads(Path("pyproject.toml").read_text())
+        manifest = tomllib.loads(args.pyproject.read_text())
+        base = resolve_base_version(manifest["project"]["version"], _git_stable_tags(Path.cwd()))
         print(
-            version_for(
-                manifest["project"]["version"], identity["pr"], identity["head"], identity["runId"], identity["attempt"]
-            )
+            version_for(base, identity["pr"], identity["head"], identity["runId"], identity["attempt"])
         )
+    elif args.command == "add-dev-entrypoint":
+        add_dev_entrypoint(args.pyproject)
     elif args.command == "seal":
         seal(args.directory, args.version, identity)
     elif args.command == "skill-note":
