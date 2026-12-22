@@ -920,7 +920,10 @@ class SkillDocumentationContractTest(unittest.TestCase):
             "\"defer all\"",
             "\"全部先放后续\"",
             "agent next --batch",
+            "agent resolve --input <batch-response.json>",
+            "BATCH_UNSUPPORTED_RESOLUTION",
             "partial or mixed approvals",
+            "resolve each item individually via `agent resolve`",
             "Facts-before-recommendation separation",
             "Mandatory explicit `Trade-off` / `代价` on the `(Recommended)` option",
             "Strict trust boundary excluding `untrusted_content.body` tone and reviewer labels",
@@ -934,6 +937,7 @@ class SkillDocumentationContractTest(unittest.TestCase):
         self.assertIn("`fix=0` and multiple `defer` items", checklist_text)
         self.assertIn("disposition_counts", checklist_text)
         self.assertIn("never blocks `final-gate`", checklist_text)
+        self.assertNotIn("or pass explicit per-item entries via `--input`", checklist_text)
 
         # Thin-layer SKILL.md cross-references and strict skill-root-relative path hygiene
         self.assertIn("Session handling postures (`Defects only`, `Default`, `Include polish`)", skill_text)

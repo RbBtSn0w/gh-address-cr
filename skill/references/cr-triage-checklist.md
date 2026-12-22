@@ -136,8 +136,8 @@ When unapproved Class B or Class C items exist, present **one** read-only Decisi
    - Group shortcuts: `"fix polish, defer decisions"` (ZH: `"优化建议都改，拍板项先放后续"`) or `"defer all"` (ZH: `"全部先放后续"`)
    - Exception-only / per-item overrides: `"follow recommendations, except D1 option 2"` (ZH: `"按建议，除了 D1 选方案 2"`) or `"fix P1, defer P2, D1 option 2"`
 6. **Mapping approvals onto runtime commands (fix-only batch guard)**:
-   - Use `agent next --batch` only when **every** selected eligible item is approved for `fix`.
-   - For partial or mixed approvals (for example, `P1=fix`, `P2=defer`, `D1=option 2`), resolve items individually via `agent resolve` with the canonical `item_id` from the footer index (or pass explicit per-item entries via `--input`).
+   - Use `agent next --batch` and `agent resolve --input <batch-response.json>` only when **every** selected eligible item is approved for `fix` (`BatchActionResponse` rejects non-`fix` resolutions with `BATCH_UNSUPPORTED_RESOLUTION`).
+   - For partial or mixed approvals (for example, `P1=fix`, `P2=defer`, `D1=option 2`), resolve each item individually via `agent resolve` with the canonical `item_id` from the footer index.
 7. **Three anti-bias safeguards**:
    - Facts-before-recommendation separation (verified `Facts` physically separated ahead of options).
    - Mandatory explicit `Trade-off` / `代价` on the `(Recommended)` option as well as alternatives.
