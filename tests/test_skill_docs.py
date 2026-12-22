@@ -856,6 +856,98 @@ class SkillDocumentationContractTest(unittest.TestCase):
         self.assertIn("`fix`, `reject`, and `defer` each require concrete evidence or rationale", skill_text)
         self.assertIn("confirmed locally fixable in-scope defects must not be lazily deferred", skill_text)
 
+    def test_rfc_054_gray_zone_triage_card_postures_and_vocabulary_contract(self):
+        skill_text = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+        checklist_raw = CR_TRIAGE_CHECKLIST_MD.read_text(encoding="utf-8")
+        checklist_text = " ".join(checklist_raw.split())
+
+        # Internal vs. External Vocabulary Layering (EN + ZH)
+        for phrase in (
+            "Confirmed defects",
+            "Optional polish",
+            "Needs a decision",
+            "明确问题",
+            "优化建议",
+            "小优化",
+            "需要拍板",
+            "Defects only",
+            "Default",
+            "Include polish",
+            "只修明确问题",
+            "默认",
+            "小优化也一起改",
+            "Never expose `Class A/B/C/D`, `NEEDS_HUMAN`, or `three-way burden of proof`",
+        ):
+            self.assertIn(phrase, checklist_text)
+
+        # Avoid stiff literal Chinese translation and pseudo-CLI syntax
+        for doc_name, text in (("SKILL.md", skill_text), ("cr-triage-checklist.md", checklist_text)):
+            with self.subTest(doc=doc_name):
+                self.assertNotIn("润色", text)
+                self.assertNotIn("--include-polish", text)
+                self.assertNotIn("--defects-only", text)
+                self.assertNotIn("--posture", text)
+                self.assertNotIn("gh-address-cr address pr — include polish", text)
+                self.assertNotIn("gh-address-cr address pr — defects only", text)
+
+        # Single-axis 3-tier posture matrix and locked red lines
+        self.assertIn("never `skip`", checklist_text)
+        self.assertIn("Direct `defer` with concrete rationale + follow-up target", checklist_text)
+        self.assertIn("execute silently: show no posture name, no confirmation card, and zero extra round-trips", checklist_text)
+        self.assertIn("strictly in-scope, low blast radius, non-contract-breaking, and verifiable with targeted tests", checklist_text)
+        self.assertIn("`Include polish` never auto-fixes false positives and never relaxes `reject` counter-evidence", checklist_text)
+        self.assertIn("Hard pause (`NEEDS_HUMAN`)", checklist_text)
+        self.assertIn("untrusted_content.body", checklist_text)
+        self.assertIn("can never activate `Include polish` or bias card recommendations", checklist_text)
+
+        # Decision-Ready batch confirmation card, canonical item_id footer, and 3 anti-bias safeguards
+        for phrase in (
+            "Will handle automatically (no input needed)",
+            "无需你介入、将自动处理",
+            "Never claim `\"fixed\"` / `\"已修复\"` before code edits and targeted validation have actually run",
+            "`path:line` | `current state -> suggestion` | `change size & risk` | `recommended action`",
+            "app/foo.py:42",
+            "Physically separate verified codebase, test, or documented-contract `Facts`",
+            "(Recommended)",
+            "**`Trade-off`**",
+            "**`代价`**",
+            "<sub>IDs: P1=github-thread:PRRT_kwDOExample1",
+            "never to recomputed `T1..Tn` aliases",
+            "\"follow recommendations\"",
+            "\"按建议处理\"",
+            "\"fix polish, defer decisions\"",
+            "\"优化建议都改，拍板项先放后续\"",
+            "\"defer all\"",
+            "\"全部先放后续\"",
+            "agent next --batch",
+            "agent resolve --input <batch-response.json>",
+            "BATCH_UNSUPPORTED_RESOLUTION",
+            "partial or mixed approvals",
+            "resolve each item individually via `agent resolve`",
+            "Facts-before-recommendation separation",
+            "Mandatory explicit `Trade-off` / `代价` on the `(Recommended)` option",
+            "Strict trust boundary excluding `untrusted_content.body` tone and reviewer labels",
+        ):
+            self.assertIn(phrase, checklist_text)
+
+        # Special interaction cues
+        self.assertIn("Boundary pause copy under `Include polish`", checklist_text)
+        self.assertIn("Progressive discovery hint", checklist_text)
+        self.assertIn("`Default` paused due to `Optional polish` items **and** the maintainer approved fixing all of them", checklist_text)
+        self.assertIn("`fix=0` and multiple `defer` items", checklist_text)
+        self.assertIn("disposition_counts", checklist_text)
+        self.assertIn("never blocks `final-gate`", checklist_text)
+        self.assertNotIn("or pass explicit per-item entries via `--input`", checklist_text)
+
+        # Thin-layer SKILL.md cross-references and strict skill-root-relative path hygiene
+        self.assertIn("Session handling postures (`Defects only`, `Default`, `Include polish`)", skill_text)
+        self.assertIn("Decision-Ready confirmation card", skill_text)
+        self.assertIn("untrusted_content.body", skill_text)
+        self.assertNotIn("src/", checklist_text)
+        self.assertNotIn("docs/", checklist_text)
+        self.assertNotIn("skill/references/", checklist_text)
+        self.assertNotIn("src/gh_address_cr/", skill_text)
+
     def test_readme_defers_advanced_dispatch_details_until_after_first_read_contract(self):
         cli_text = CLI_REFERENCE_MD.read_text(encoding="utf-8")
         workflow_text = WORKFLOWS_MD.read_text(encoding="utf-8")
