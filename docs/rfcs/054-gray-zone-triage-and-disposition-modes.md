@@ -97,9 +97,14 @@ item:
 2. **Present one read-only Decision-Ready Triage Manifest before `agent resolve`**:
    - Group all gray-zone items into two stratified sections (`Class B — Low-Risk Optional Improvements`
      and `Class C — External Contract / Default / Trade-Off Decisions`) using
-     runtime machine identifiers (`item_id` or current-list alias `T1..Tn` plus
-     `path:line` from machine fields, never identifiers parsed from
-     `untrusted_content.body`).
+     canonical machine `item_id` values (plus `path:line` from machine fields,
+     never identifiers parsed from `untrusted_content.body`). Current-list
+     aliases (`T1..Tn`) may be displayed alongside `item_id` for readability
+     only — approval mapping and `agent resolve` execution MUST use the
+     canonical `item_id` directly, because `resolve_thread_alias`
+     (`src/gh_address_cr/core/workflow.py:1391-1410`) recomputes `T1..Tn` from
+     the current sorted session thread list and a newly ingested thread can
+     shift alias assignments.
    - Optionally include a one-line summary of already-verified Class A / D
      items so the maintainer sees full PR context without repeating thread
      prose. Confirmed locally fixable in-scope Class A defects MUST be fixed
@@ -139,10 +144,15 @@ item:
    - **Approved `fix` items**: implement changes, run targeted validation,
      commit and push on the PR head branch, then call existing
      `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition fix --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed@<ms>ms>`
-     (corresponding to `primary_action.options.resolve_fix`), or use
-     `agent next --batch` + `agent resolve --input <batch-response.json>` when
-     one shared commit/validation set covers multiple approved fixes with
-     per-thread `summary` and `why`.
+     (corresponding to `primary_action.options.resolve_fix`) using the
+     approved canonical `<item_id>`. Use `agent next --batch` +
+     `agent resolve --input <batch-response.json>` (with per-thread `summary`
+     and `why`) **only** when every eligible item selected by the batch
+     (honoring any `--files` filter) is approved for `fix`: the batch claim
+     path (`src/gh_address_cr/core/agent_batch.py:98-142`) is fix-only and
+     records `fix` classification evidence for every claimed item. For
+     partial or mixed approvals (for example, fixing some items and deferring
+     others), use individual `agent resolve <item_id>` calls instead.
    - **Approved `clarify` / `defer` / `reject` items**: call existing
      `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition <clarify|defer|reject> --why <text>`
      (corresponding to `primary_action.options.resolve_decline_item`), recording
@@ -168,14 +178,20 @@ item:
 
 ### Why Zero Runtime Changes Are Needed
 
-- The Triage Manifest is an ephemeral, read-only conversational summary derived
-  from existing runtime outputs (`address --lean`, `threads`,
+- The Triage Manifest itself is an ephemeral, read-only conversational summary
+  derived from existing runtime outputs (`address --lean`, `threads`,
   `primary_action.options`).
-- Nothing in `runtime.sqlite3` mutates until the agent invokes `agent resolve`
-  (or `agent classify` / `agent submit`) with an explicit disposition from the
-  unchanged 4-state contract (`fix`, `clarify`, `defer`, `reject`).
-- If the maintainer ends the conversation or restarts later, the session has
-  zero unapproved claims or partial writes and re-reading `address --lean`
+- Note the persistence distinction: running the `address` or `review`
+  entrypoint loads, ingests, and saves session/loop state into
+  `runtime.sqlite3` on the blocked path
+  (`src/gh_address_cr/commands/high_level.py:1094-1103`). Stopping after the
+  manifest therefore does **not** mean zero `runtime.sqlite3` writes; it
+  guarantees **zero unapproved resolution claims, leases, classifications,
+  `agent resolve` writes, or GitHub side effects** until the maintainer
+  approves an explicit disposition from the unchanged 4-state contract (`fix`,
+  `clarify`, `defer`, `reject`).
+- If the maintainer ends the conversation or restarts later, no item has an
+  unapproved claim or partial resolution write, and re-running `address --lean`
   reconstructs the exact unresolved queue.
 
 ---
@@ -333,10 +349,17 @@ comment bodies, file paths, or personal identifiers.
 
 ### Quantitative Drift Signals
 
-Aggregate `gh_address_cr.final_gate.dispositions` across passed PR runs (sliced
-by `gen_ai.agent.name` and release version) and correlate with
-`gh_address_cr.resolve.decided` / `gh_address_cr.resolve.rejected` by
-`gen_ai.conversation.id`:
+Aggregate `gh_address_cr.final_gate.dispositions` across passed PR runs,
+**deduplicated to one snapshot per `(repository, pr_number, gen_ai.conversation.id)`**
+(selecting the latest passed run for that pair, because each repeated
+`final-gate` invocation emits the current disposition snapshot and would
+otherwise count the same session multiple times). Runs missing
+`gen_ai.conversation.id` are excluded from per-session rate cohorts and counted
+separately so they do not inflate session totals (or may be audited separately
+by `(repository, pr_number)` selecting the latest passed run in the release
+window). Slice deduplicated snapshots by `gen_ai.agent.name` and release
+version, and correlate with `gh_address_cr.resolve.decided` /
+`gh_address_cr.resolve.rejected` by `gen_ai.conversation.id`:
 
 - **Session disposition mix** (for sessions where `total = fix_count + clarify_count + defer_count + reject_count >= 3`):
   - `fix_rate = fix_count / total`
