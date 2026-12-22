@@ -349,9 +349,13 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertEqual(payload["runtime_package"], "gh-address-cr")
 
     def test_supported_python_versions_agree_across_metadata_lint_typing_and_ci(self):
+        import yaml
+
+        from scripts import ci_changes
+
         supported = ("3.12", "3.13", "3.14")
         text = PYPROJECT.read_text(encoding="utf-8")
-        ci = CI_WORKFLOW.read_text(encoding="utf-8")
+        ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
 
         for version in supported:
             self.assertIn(f'"Programming Language :: Python :: {version}"', text)
@@ -359,11 +363,12 @@ class RuntimePackagingTest(PythonScriptTestCase):
             self.assertNotIn(f'"Programming Language :: Python :: {retired}"', text)
         self.assertIn('target-version = "py312"', text)
         self.assertIn('python_version = "3.12"', text)
-        # Read the versions out of the matrix list so harmless formatting changes (spacing, quote style,
-        # line wrapping) do not fail the test while a changed version set still does.
-        matrix = re.search(r"python-version:\s*\[([^\]]*)\]", ci)
-        self.assertIsNotNone(matrix, "CI test matrix must declare python-version as a list")
-        self.assertEqual(re.findall(r"\d+\.\d+", matrix.group(1)), list(supported))
+        self.assertEqual(
+            ci["jobs"]["test"]["strategy"]["matrix"]["python-version"],
+            "${{ fromJSON(needs.changes.outputs.python_versions) }}",
+        )
+        self.assertEqual(ci_changes.FULL_PYTHON_VERSIONS, list(supported))
+        self.assertEqual(ci_changes.PRIMARY_PYTHON_VERSION, "3.13")
 
     def test_pyproject_declares_distribution_metadata_and_runtime_dependencies(self):
         text = PYPROJECT.read_text(encoding="utf-8")
@@ -412,7 +417,9 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.fail(f"CI workflow has no {name} job")
 
     def test_opentelemetry_minimum_versions_are_exercised_in_ci(self):
-        job = self._ci_job("otel-minimum-versions")
+        import yaml
+
+        job_text = self._ci_job("otel-minimum-versions")
 
         # Each step must exist and they must run in this order: derive pins, install with them,
         # prove the install really is at the floor, then test.
@@ -424,10 +431,23 @@ class RuntimePackagingTest(PythonScriptTestCase):
         ]
         positions = []
         for step in steps:
-            match = re.search(step, job)
+            match = re.search(step, job_text)
             self.assertIsNotNone(match, f"otel-minimum-versions is missing: {step}")
             positions.append(match.start())
         self.assertEqual(positions, sorted(positions), "otel-minimum-versions steps are out of order")
+
+        job = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["otel-minimum-versions"]
+        full_step = next(s for s in job["steps"] if s.get("if") == "needs.changes.outputs.full_matrix == 'true'")
+        self.assertIn("python -m unittest discover -s tests", full_step["run"])
+        scoped_step = next(s for s in job["steps"] if s.get("if") == "needs.changes.outputs.full_matrix != 'true'")
+        for expected in (
+            "tests.core.test_otel_semconv",
+            "tests.core.test_telemetry",
+            "tests.test_runtime_packaging",
+            "python -m gh_address_cr --help",
+            "python -m gh_address_cr agent manifest",
+        ):
+            self.assertIn(expected, scoped_step["run"])
 
     def test_dev_preview_is_retired(self):
         self.assertNotIn('pr-dev-preview:', CI_WORKFLOW.read_text())
@@ -639,9 +659,15 @@ class RuntimePackagingTest(PythonScriptTestCase):
             i for i, s in enumerate(test_steps)
             if "python -m pip install -e ." in s.get("run", "")
         )
-        for step_name in ("Unit tests (with coverage)", "Unit tests"):
-            step_index = next(i for i, s in enumerate(test_steps) if s.get("name") == step_name)
-            self.assertLess(test_install, step_index)
+        cov_index = next(i for i, s in enumerate(test_steps) if s.get("name") == "Unit tests (with coverage)")
+        plain_index = next(i for i, s in enumerate(test_steps) if s.get("name") == "Unit tests")
+        self.assertLess(test_install, cov_index)
+        self.assertLess(test_install, plain_index)
+        self.assertIn("scripts/run_tests_parallel.py --coverage", test_steps[cov_index]["run"])
+        self.assertIn("scripts/run_tests_parallel.py", test_steps[plain_index]["run"])
+        self.assertNotIn("--coverage", test_steps[plain_index]["run"])
+        self.assertIn("src", test_steps[cov_index]["env"]["PYTHONPATH"])
+        self.assertIn("src", test_steps[plain_index]["env"]["PYTHONPATH"])
 
     def test_release_workflow_has_readonly_versioned_verification_and_oidc(self):
         text = RELEASE_WORKFLOW.read_text()

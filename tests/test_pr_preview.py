@@ -188,8 +188,11 @@ class PreviewWheelTests(unittest.TestCase):
     @unittest.skipUnless(which("node"), "Node is required to exercise the actual Actions script")
     def test_wheel_workflow_requires_matching_successful_python_ci(self):
         workflow = yaml.safe_load(Path(".github/workflows/pr-preview.yml").read_text())
+        verify_ci = workflow["jobs"]["verify-ci"]
+        self.assertEqual(verify_ci["permissions"], {"actions": "read", "pull-requests": "read"})
         job = workflow["jobs"]["pr-preview"]
         self.assertEqual(job["needs"], "verify-ci")
+        self.assertIn("needs.verify-ci.outputs.preview-needed == 'true'", job["if"])
         self.assertEqual(job["env"]["DISABLE_TELEMETRY"], "1")
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
         self.assertTrue(job["steps"][0]["with"]["fetch-tags"])
@@ -198,7 +201,7 @@ class PreviewWheelTests(unittest.TestCase):
         self.assertIn('helper="$tools/scripts/release/pr_preview.py"', pack_run)
         self.assertIn('python "$helper" add-dev-entrypoint "$preview" --pyproject pyproject.toml', pack_run)
         self.assertIn('test "$(venv/bin/gh-address-cr-dev --version)" = "gh-address-cr $version"', pack_run)
-        source = workflow["jobs"]["verify-ci"]["steps"][0]["with"]["script"]
+        source = verify_ci["steps"][0]["with"]["script"]
         harness = r"""
 const assert = require('node:assert/strict');
 const source = require('node:fs').readFileSync(0, 'utf8');
@@ -212,31 +215,114 @@ const matching = {
 };
 let result = matching;
 let polls = 0;
-const outputs = {};
-const execute = () => runScript({
-  rest: { actions: {
-    getWorkflowRun: async () => ({ data: { created_at } }),
-    listWorkflowRuns: async options => {
-      assert.equal(options.workflow_id, 'ci.yml');
-      assert.equal(options.event, 'pull_request');
-      assert.equal(options.head_sha, head.sha);
-      return { data: { workflow_runs: [
-        { ...matching, id: 9, head_repository: { id: 3 } },
-        { ...matching, id: 8, created_at: '2026-11-22T05:00:00Z' },
-        ++polls === 1 ? { ...result, status: 'in_progress' } : result,
-      ] } };
+let changedFiles = [{ filename: 'src/gh_address_cr/cli.py' }];
+let outputs = {};
+const execute = () => {
+  outputs = {};
+  return runScript({
+    rest: {
+      actions: {
+        getWorkflowRun: async () => ({ data: { created_at } }),
+        listWorkflowRuns: async options => {
+          assert.equal(options.workflow_id, 'ci.yml');
+          assert.equal(options.event, 'pull_request');
+          assert.equal(options.head_sha, head.sha);
+          return { data: { workflow_runs: [
+            { ...matching, id: 9, head_repository: { id: 3 } },
+            { ...matching, id: 8, created_at: '2026-11-22T05:00:00Z' },
+            ++polls === 1 ? { ...result, status: 'in_progress' } : result,
+          ] } };
+        },
+      },
+      pulls: {
+        listFiles: async () => changedFiles,
+      },
     },
-  } },
-}, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: {
-  pull_request: { head, number: 421 },
-}, runId: 11 }, { setOutput: (key, value) => { outputs[key] = value; } }, callback => callback());
+    paginate: (fn, args) => fn(args),
+  }, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: {
+    pull_request: { head, number: 421 },
+  }, runId: 11 }, { setOutput: (key, value) => { outputs[key] = value; }, notice() {} }, callback => callback());
+};
 
 (async () => {
   await execute();
-  assert.deepEqual(outputs, { 'run-id': 10 });
+  assert.deepEqual(outputs, { 'preview-needed': 'true', 'run-id': 10 });
   assert.equal(polls, 2);
   result = { ...matching, conclusion: 'failure' };
   await assert.rejects(execute(), /Python CI failed/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(
+            ["node", "-e", harness], input=source, capture_output=True, text=True, timeout=15, check=False
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(which("node"), "Node is required to exercise the actual Actions script")
+    def test_wheel_workflow_skips_docs_and_website_only_prs_without_skipping_code_renames(self):
+        workflow = yaml.safe_load(Path(".github/workflows/pr-preview.yml").read_text())
+        source = workflow["jobs"]["verify-ci"]["steps"][0]["with"]["script"]
+        harness = r"""
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(0, 'utf8');
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const runScript = new AsyncFunction('github', 'context', 'core', 'setTimeout', source);
+const head = { sha: 'a'.repeat(40), ref: 'docs/update', repo: { id: 2 } };
+const created_at = '2026-11-25T05:00:00Z';
+const matching = {
+  id: 22, head_sha: head.sha, head_branch: head.ref, head_repository: { id: 2 },
+  created_at, pull_requests: [], status: 'completed', conclusion: 'success',
+};
+let changedFiles = [];
+let listWorkflowRunsCalls = 0;
+let outputs = {};
+let notices = [];
+const execute = () => {
+  outputs = {};
+  notices = [];
+  listWorkflowRunsCalls = 0;
+  return runScript({
+    rest: {
+      actions: {
+        getWorkflowRun: async () => ({ data: { created_at } }),
+        listWorkflowRuns: async () => {
+          listWorkflowRunsCalls += 1;
+          return { data: { workflow_runs: [matching] } };
+        },
+      },
+      pulls: {
+        listFiles: async () => changedFiles,
+      },
+    },
+    paginate: (fn, args) => fn(args),
+  }, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: {
+    pull_request: { head, number: 421 },
+  }, runId: 11 }, {
+    setOutput: (key, value) => { outputs[key] = value; },
+    notice: msg => { notices.push(msg); },
+  }, callback => callback());
+};
+
+(async () => {
+  // Pure docs/website/root-md/LICENSE/template/.vscode changes skip CI polling and preview wheel build.
+  changedFiles = [
+    { filename: 'docs/github-actions.md' },
+    { filename: 'website/index.html' },
+    { filename: 'README.md' },
+    { filename: 'LICENSE' },
+    { filename: '.vscode/settings.json' },
+    { filename: '.github/ISSUE_TEMPLATE/ai-agent-feedback.md' },
+    { filename: '.github/PULL_REQUEST_TEMPLATE/pull_request_template.md' },
+  ];
+  await execute();
+  assert.deepEqual(outputs, { 'preview-needed': 'false' });
+  assert.equal(listWorkflowRunsCalls, 0);
+  assert.equal(notices.length, 1);
+
+  // Renaming from source code into docs/ must NOT skip preview generation or CI wait.
+  changedFiles = [{ filename: 'docs/x.md', previous_filename: 'src/x.py' }];
+  await execute();
+  assert.deepEqual(outputs, { 'preview-needed': 'true', 'run-id': 22 });
+  assert.equal(listWorkflowRunsCalls, 1);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         result = subprocess.run(
