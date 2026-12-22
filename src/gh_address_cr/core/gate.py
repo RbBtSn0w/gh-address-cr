@@ -52,6 +52,11 @@ FAIL_EXIT_CODE = 5
 
 GITHUB_TERMINAL_STATES = GITHUB_THREAD_TERMINAL_STATES
 
+CHECKS_NOT_EVALUATED_ADVISORY = (
+    "PR checks were not evaluated (--require-checks / --require-required-checks omitted); "
+    "asynchronous CI checks or review bots may still be running on the latest push."
+)
+
 
 @dataclass(frozen=True)
 class GateResult:
@@ -69,6 +74,11 @@ class GateResult:
     def resolved_disposition_counts(self) -> dict[str, int]:
         raw = self.disposition_counts or {}
         return {key: int(raw.get(key, 0)) for key in DISPOSITION_KEYS}
+
+    def advisory_notes(self) -> list[str]:
+        if self.check_requirement is None:
+            return [CHECKS_NOT_EVALUATED_ADVISORY]
+        return []
 
     @property
     def passed(self) -> bool:
@@ -132,6 +142,7 @@ class GateResult:
             "reply_evidence_blockers": list(self.reply_evidence_blockers or []),
             "historical_reply_items": list(self.historical_reply_items or []),
             "disposition_counts": self.resolved_disposition_counts(),
+            "advisory_notes": self.advisory_notes(),
         }
 
 

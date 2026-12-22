@@ -217,6 +217,10 @@ def _handle_stack_final_gate(parsed: argparse.Namespace, *, machine_requested: b
         )
         return 5
     note_command_reason_code(stack_result.blocking_reason_code)
+    _emit_final_gate_dispositions_telemetry(
+        _stack_layer_projection(stack_result).resolved_disposition_counts(),
+        checks_evaluated=stack_result.checks_evaluated,
+    )
     stack_payload = stack_result.to_machine_summary()
     stack_artifact, stack_telemetry = write_stack_final_gate_artifacts(
         parsed.repo,
@@ -328,7 +332,10 @@ def handle_final_gate(repo: str | None, pr_number: str | None, passthrough: list
         return 5
 
     note_command_reason_code(result.reason_code)
-    _emit_final_gate_dispositions_telemetry(result.resolved_disposition_counts())
+    _emit_final_gate_dispositions_telemetry(
+        result.resolved_disposition_counts(),
+        checks_evaluated=result.check_requirement is not None,
+    )
     telemetry_report: EfficiencyReportPayload | None
     summary_path, telemetry_report = write_native_final_gate_artifacts(
         parsed.repo, parsed.pr_number, parsed.audit_id, result
@@ -366,8 +373,12 @@ def build_stack_completion_summary_line(
     )["line"]
 
 
-def _emit_final_gate_dispositions_telemetry(disposition_counts: dict[str, int]) -> None:
-    """Emit bounded integer disposition counts on the current span (fail-open)."""
+def _emit_final_gate_dispositions_telemetry(
+    disposition_counts: dict[str, int],
+    *,
+    checks_evaluated: bool = False,
+) -> None:
+    """Emit bounded integer disposition counts and checks flag on the current span (fail-open)."""
     try:
         from gh_address_cr.core import otel_semconv
         from gh_address_cr.otel_tracing import add_current_span_event
@@ -379,6 +390,7 @@ def _emit_final_gate_dispositions_telemetry(disposition_counts: dict[str, int]) 
                 otel_semconv.GH_ADDRESS_CR_DISPOSITION_CLARIFY_COUNT: int(disposition_counts.get("clarify", 0)),
                 otel_semconv.GH_ADDRESS_CR_DISPOSITION_DEFER_COUNT: int(disposition_counts.get("defer", 0)),
                 otel_semconv.GH_ADDRESS_CR_DISPOSITION_REJECT_COUNT: int(disposition_counts.get("reject", 0)),
+                otel_semconv.GH_ADDRESS_CR_FINAL_GATE_CHECKS_EVALUATED: bool(checks_evaluated),
             },
         )
     except Exception:
@@ -480,6 +492,8 @@ def emit_stack_final_gate_result(
         if result.first_blocked_pr_number:
             print(f"First blocked PR: #{result.first_blocked_pr_number}")
         print(f"Next action: {result.to_machine_summary()['next_action']}")
+    for note in result.advisory_notes():
+        print(f"Note: {note}")
     print()
     print("== Machine Gate Diagnostics ==")
     for key in core_gate.COUNT_KEYS:
@@ -576,6 +590,9 @@ def write_stack_final_gate_artifacts(
                 ),
             ]
         )
+    advisory_notes = result.advisory_notes()
+    if advisory_notes:
+        lines.extend(["", "## Advisory Notes", *[f"- {note}" for note in advisory_notes]])
     write_json_atomic(paths.workspace_dir / "stack-gate-result.json", result.to_machine_summary())
     artifact.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return artifact, telemetry_report
@@ -1252,6 +1269,11 @@ def emit_final_gate_result(
             f"{result.counts['pr_checks_pending_count']} pending "
             f"({result.check_requirement})"
         )
+    else:
+        print(
+            "PR checks: not evaluated (pass --require-checks or --require-required-checks "
+            "to gate on CI; asynchronous CI or review bots may still be running)"
+        )
     print()
     if result.passed:
         print("Final gate PASSED")
@@ -1262,6 +1284,8 @@ def emit_final_gate_result(
             print("Verified: 0 Non-green PR Checks found")
         print(f"Session blocking items: {result.counts['blocking_items_count']}")
         print(f"Dispositions: {_format_disposition_summary(result.resolved_disposition_counts())}")
+        for note in result.advisory_notes():
+            print(f"Note: {note}")
     else:
         print("Final gate BLOCKED")
         print("\n== Gate Result ==")
@@ -1399,6 +1423,9 @@ def write_native_final_gate_artifacts(
     )
     if result.failure_codes:
         summary_lines.extend(["", "## Failure Codes", *[f"- {code}" for code in result.failure_codes]])
+    advisory_notes = result.advisory_notes()
+    if advisory_notes:
+        summary_lines.extend(["", "## Advisory Notes", *[f"- {note}" for note in advisory_notes]])
     guidance_md = build_completion_summary_guidance(
         result,
         telemetry_report,

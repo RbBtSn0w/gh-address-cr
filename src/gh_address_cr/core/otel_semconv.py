@@ -56,6 +56,7 @@ GH_ADDRESS_CR_SUBPROCESS_SPAN_NAME = "gh_address_cr.subprocess"
 GH_ADDRESS_CR_RESOLVE_REJECTED_EVENT = "gh_address_cr.resolve.rejected"
 GH_ADDRESS_CR_RESOLVE_DECIDED_EVENT = "gh_address_cr.resolve.decided"
 GH_ADDRESS_CR_FINAL_GATE_DISPOSITIONS_EVENT = "gh_address_cr.final_gate.dispositions"
+GH_ADDRESS_CR_FINAL_GATE_CHECKS_EVALUATED = "gh_address_cr.final_gate.checks_evaluated"
 GH_ADDRESS_CR_RESOLVE_DISPOSITION = "gh_address_cr.resolve.disposition"
 GH_ADDRESS_CR_RESOLVE_SELECTION = "gh_address_cr.resolve.selection"
 GH_ADDRESS_CR_RESOLVE_CONDITION = "gh_address_cr.resolve.condition"
@@ -104,6 +105,7 @@ __all__ = [
     "GH_ADDRESS_CR_RESOLVE_REJECTED_EVENT",
     "GH_ADDRESS_CR_RESOLVE_DECIDED_EVENT",
     "GH_ADDRESS_CR_FINAL_GATE_DISPOSITIONS_EVENT",
+    "GH_ADDRESS_CR_FINAL_GATE_CHECKS_EVALUATED",
     "GH_ADDRESS_CR_RESOLVE_DISPOSITION",
     "GH_ADDRESS_CR_RESOLVE_SELECTION",
     "GH_ADDRESS_CR_RESOLVE_CONDITION",

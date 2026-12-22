@@ -348,6 +348,7 @@ else:
         self.assertEqual(
             set(summary),
             {
+                "advisory_notes",
                 "artifact_path",
                 "check_requirement",
                 "commands",
