@@ -427,12 +427,13 @@ def _record_recommendation_observation(
     try:
         from gh_address_cr.otel_tracing import add_current_span_event
 
+        has_runnable = action.get("command") is not None or bool(action.get("options"))
         add_current_span_event(
             "gh_address_cr.primary_action.projected",
             {
                 "gh_address_cr.primary_action.kind": str(action["kind"]),
-                "gh_address_cr.primary_action.executable": action.get("command") is not None,
-                "gh_address_cr.primary_action.commands_to_first_action": 1 if action.get("command") else 0,
+                "gh_address_cr.primary_action.executable": has_runnable,
+                "gh_address_cr.primary_action.commands_to_first_action": 1 if has_runnable else 0,
                 "gh_address_cr.primary_action.repeated": repeated,
                 "gh_address_cr.primary_action.duplicate_suppressed": suppressed,
             },
@@ -571,10 +572,11 @@ def _write_simple_address_request(repo: str, pr_number: str, session: dict, *, c
         "claimable_item_ids": claimable_item_ids,
         "batch_response_skeleton": _batch_response_skeleton(claimable_item_ids),
         "instructions": [
-            "Resolve each actionable GitHub thread with `agent resolve <item_id> ...`; classification is recorded internally, no separate classify step is required.",
+            "Evaluate each unresolved GitHub review thread against the codebase and contract scope before editing code; pause for maintainer approval if a suggestion changes external contracts/defaults or involves a product trade-off.",
+            "Resolve each single thread with an explicit --disposition and non-empty --why: use `agent resolve <item_id> --disposition fix --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed>` for a verified in-scope fix, or `agent resolve <item_id> --disposition clarify|defer|reject --why <text>` when no code change is appropriate.",
             "When one set of files/validation evidence addresses multiple threads, run `agent next --batch` to write a BatchActionResponse skeleton, then `agent resolve --input <file>` with per-thread summary/why entries.",
-            "Use `agent resolve --why <why>` only for a homogeneous repeated concern, and `agent resolve --stale` for STALE/outdated threads.",
-            "To decline (not fix) a repeated concern across threads with one shared reply, use `agent resolve --disposition reject|clarify --files <paths> --why <why>`.",
+            "Use `agent resolve --disposition fix --files <paths> --commit <sha> --validation <cmd=passed> --why <why>` only for a homogeneous repeated concern, and add `--stale` for STALE/outdated threads.",
+            "To decline a repeated concern across matching threads with one shared reply, use `agent resolve --disposition clarify|defer|reject --files <paths> --why <why>`.",
             "After accepted evidence is present, run `agent publish`.",
         ],
         "commands": summary_commands(repo, pr_number),
@@ -803,6 +805,9 @@ def _emit_native_summary(summary: dict, *, human: bool) -> None:
         print(f"Next: {action['kind']}")
         if action.get("command"):
             print(action["command"])
+        elif action.get("options"):
+            for option_name, option_command in action["options"].items():
+                print(f"- {option_name}: {option_command}")
         print(action["why_now"])
         return
     write_json_summary(summary)
@@ -1143,9 +1148,14 @@ class HighLevelReviewRuntime:
             item = _first_blocking_item(session)
             request_path = _write_simple_address_request(repo, pr_number, session, command=command, run_id=run_id)
             next_action = (
-                "Address GitHub review threads with per-thread agent evidence, then run "
-                f"`gh-address-cr agent publish {repo} {pr_number}` and rerun this command."
+                "Evaluate each GitHub review thread and record an explicit disposition (`fix`, `clarify`, `defer`, or `reject`) "
+                f"via `gh-address-cr agent resolve`, then run `gh-address-cr agent publish {repo} {pr_number}` and rerun this command."
             )
+            if lean:
+                next_action += (
+                    " Full thread bodies are stored in `artifact_path` "
+                    f"(or run `{command_templates.threads_full(repo, pr_number)}` instead of raw `gh` queries)."
+                )
             _set_loop_state(
                 session,
                 run_id=run_id,

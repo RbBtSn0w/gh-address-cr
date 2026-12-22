@@ -197,6 +197,7 @@ class RootSpanReasonCodeTests(unittest.TestCase):
                 stack.enter_context(item)
             result = main(argv)
         root = next(span for span in exporter.get_finished_spans() if span.name == "gh-address-cr.cli")
+        self._last_root_span = root
         return result, dict(root.attributes or {})
 
     def test_agent_resolve_rejection_reaches_the_root_span(self):
@@ -208,12 +209,63 @@ class RootSpanReasonCodeTests(unittest.TestCase):
             message="ActionRequest was not issued because known stacked-PR context could not be refreshed.",
         )
         result, attributes = self._run(
-            ["agent", "resolve", "octo/example", "7", "PRRT_example", "--commit", "abc1234", "--files", "a.py"],
+            [
+                "agent", "resolve", "octo/example", "7", "PRRT_example",
+                "--disposition", "fix", "--commit", "abc1234", "--files", "a.py",
+            ],
             patch("gh_address_cr.commands.agent._dispatch_agent_resolve", side_effect=rejection),
         )
 
         self.assertEqual(result, 5)
         self.assertEqual(attributes[ATTRIBUTE], protocol_codes.STACK_CONTEXT_UNAVAILABLE)
+
+    def test_agent_resolve_missing_disposition_emits_low_cardinality_rejection_event(self):
+        sensitive_why = "Secret rationale /Users/alice/private/key.pem ghp_abcdefghijklmnopqrstuvwxyz123456"
+        result, attributes = self._run(
+            [
+                "agent", "resolve", "octo/example", "7", "github-thread:PRRT_1",
+                "--why", sensitive_why, "--files", "/Users/alice/repo/src/app.py",
+            ]
+        )
+
+        self.assertEqual(result, 2)
+        self.assertEqual(attributes[ATTRIBUTE], protocol_codes.MISSING_DISPOSITION)
+        events = [e for e in self._last_root_span.events if e.name == "gh_address_cr.resolve.rejected"]
+        self.assertEqual(len(events), 1)
+        event_attrs = dict(events[0].attributes or {})
+        self.assertEqual(event_attrs["gh_address_cr.resolve.disposition"], "missing")
+        self.assertEqual(event_attrs["gh_address_cr.resolve.selection"], "item_id")
+        self.assertEqual(event_attrs["gh_address_cr.resolve.condition"], "fresh")
+        self.assertTrue(event_attrs["gh_address_cr.resolve.why_present"])
+        self.assertEqual(event_attrs["gh_address_cr.resolve.reason_code"], protocol_codes.MISSING_DISPOSITION)
+        serialized = str(attributes) + str(event_attrs)
+        self.assertNotIn("/Users/alice", serialized)
+        self.assertNotIn("ghp_", serialized)
+        self.assertNotIn("Secret rationale", serialized)
+
+    def test_agent_resolve_decided_event_omits_raw_why_and_paths(self):
+        sensitive_why = "Confirmed contract behavior in /Users/bob/work/app.py token=ghp_1234567890abcdefghij"
+        result, attributes = self._run(
+            [
+                "agent", "resolve", "octo/example", "7", "github-thread:PRRT_1",
+                "--disposition", "clarify", "--why", sensitive_why,
+            ],
+            patch("gh_address_cr.commands.agent._dispatch_agent_resolve", return_value={"status": "DECLINE_ACCEPTED"}),
+        )
+
+        self.assertEqual(result, 0)
+        events = [e for e in self._last_root_span.events if e.name == "gh_address_cr.resolve.decided"]
+        self.assertEqual(len(events), 1)
+        event_attrs = dict(events[0].attributes or {})
+        self.assertEqual(event_attrs["gh_address_cr.resolve.disposition"], "clarify")
+        self.assertEqual(event_attrs["gh_address_cr.resolve.selection"], "item_id")
+        self.assertEqual(event_attrs["gh_address_cr.resolve.condition"], "fresh")
+        self.assertTrue(event_attrs["gh_address_cr.resolve.why_present"])
+        self.assertFalse(event_attrs["gh_address_cr.resolve.publish_requested"])
+        serialized = str(attributes) + str(event_attrs)
+        self.assertNotIn("/Users/bob", serialized)
+        self.assertNotIn("ghp_", serialized)
+        self.assertNotIn("Confirmed contract", serialized)
 
     def test_agent_next_missing_classification_reaches_the_root_span(self):
         rejection = WorkflowError(

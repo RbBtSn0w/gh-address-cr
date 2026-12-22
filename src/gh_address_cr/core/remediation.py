@@ -88,8 +88,9 @@ def remediation_for(reason_code: str | None, *, repo: str, pr_number: str) -> di
             "summary": (
                 "The `--input` batch includes STALE or outdated GitHub threads (`item_ids`); nothing was "
                 "recorded, and `--input` does not accept `--stale`. Drop those ids from the batch file and "
-                "resubmit the rest, then resolve them with a `--files ... --stale` fix, or item by item "
-                "(`agent resolve <item_id> ...`, or `--disposition clarify|reject|defer --why <text>` to decline)."
+                "resubmit the rest, then resolve them with a `--disposition fix --files ... --why <why> --stale` fix, "
+                "or item by item (`agent resolve <item_id> --disposition fix ...`, or "
+                "`--disposition clarify|reject|defer --why <text>` to decline)."
             ),
             "command": command_templates.resolve_stale(repo, pr_number),
         }
@@ -156,6 +157,25 @@ def remediation_for(reason_code: str | None, *, repo: str, pr_number: str) -> di
                 "publish; the canonical outbox reuses its recorded result instead of repeating the effect."
             ),
             "command": command_templates.publish(repo, pr_number),
+        }
+
+    if code == protocol_codes.MISSING_DISPOSITION:
+        return {
+            "summary": (
+                "Evaluate the thread against the codebase and contract scope first, then rerun `agent resolve` "
+                "with an explicit `--disposition <fix|trivial|reject|clarify|defer>` and non-empty `--why <text>` "
+                "(or use `--input <batch-response.json>` for per-thread batch evidence)."
+            ),
+            "command": command_templates.address(repo, pr_number),
+        }
+
+    if code == "MISSING_RESOLVE_ARGS":
+        return {
+            "summary": (
+                "Rerun `agent resolve` with every required evidence flag for your chosen `--disposition`, "
+                "including a non-empty `--why <text>` triage rationale."
+            ),
+            "command": command_templates.address(repo, pr_number),
         }
 
     if code.startswith("MISSING_"):

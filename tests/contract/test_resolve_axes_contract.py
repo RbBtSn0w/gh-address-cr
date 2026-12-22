@@ -475,18 +475,25 @@ class CrossAxisCompositionCLITest(PythonScriptTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_files_fix_stale_succeeds(self):
-        # (files x fix x stale): the pre-existing --stale --commit path.
+        # (files x fix x stale): requires explicit --disposition fix and --why.
         self.write_session(items=[stale_github_thread_item("github-thread:ffixstale")])
 
         result = self.run_runtime_module(
             "agent", "resolve", self.repo, self.pr,
+            "--disposition", "fix",
             "--commit", "abc123",
             "--files", "src/example.py",
             "--stale",
+            "--why", "Verified the outdated review thread was addressed in commit abc123.",
             "--validation", "unit-tests=passed@100ms",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        item = self.load_session()["items"]["github-thread:ffixstale"]
+        self.assertEqual(
+            item["classification_evidence"]["note"],
+            "Verified the outdated review thread was addressed in commit abc123.",
+        )
 
     def test_files_clarify_fresh_succeeds(self):
         # (files x clarify x fresh).
@@ -650,6 +657,24 @@ class FixEvidenceMissingArgsUnchangedTest(PythonScriptTestCase):
         result = self.run_runtime_module(
             "agent", "resolve", self.repo, self.pr,
             "github-thread:missingsingle",
+            "--disposition", "fix",
+        )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["reason_code"], "MISSING_RESOLVE_ARGS")
+
+    def test_single_fix_whitespace_why_is_missing_resolve_args(self):
+        self.write_session(items=[github_thread("github-thread:blankwhy")])
+
+        result = self.run_runtime_module(
+            "agent", "resolve", self.repo, self.pr,
+            "github-thread:blankwhy",
+            "--disposition", "fix",
+            "--commit", "abc123",
+            "--files", "src/shared.py",
+            "--summary", "Fixed issue.",
+            "--why", "   ",
+            "--validation", "unit-tests=passed@50ms",
         )
 
         self.assertEqual(result.returncode, 2)
@@ -658,10 +683,51 @@ class FixEvidenceMissingArgsUnchangedTest(PythonScriptTestCase):
     def test_collective_fix_missing_commit_is_missing_fix_reply_commit_hash(self):
         self.write_session(items=[github_thread("github-thread:missingcollective")])
 
-        result = self.run_runtime_module("agent", "resolve", self.repo, self.pr)
+        result = self.run_runtime_module("agent", "resolve", self.repo, self.pr, "--disposition", "fix")
 
         self.assertEqual(result.returncode, 2)
         self.assertEqual(json.loads(result.stdout)["reason_code"], "MISSING_FIX_REPLY_COMMIT_HASH")
+
+    def test_stale_fix_missing_or_blank_why_is_rejected(self):
+        self.write_session(items=[stale_github_thread_item("github-thread:stalewhy")])
+        for extra in ([], ["--why", "   "]):
+            with self.subTest(extra=extra):
+                result = self.run_runtime_module(
+                    "agent", "resolve", self.repo, self.pr,
+                    "--disposition", "fix",
+                    "--commit", "abc123",
+                    "--files", "src/example.py",
+                    "--stale",
+                    "--validation", "unit-tests=passed@100ms",
+                    *extra,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["reason_code"], "MISSING_RESOLVE_ARGS")
+                self.assertEqual(payload["waiting_on"], "stale_resolution_input")
+
+    def test_omitting_disposition_fails_fast_across_all_non_input_forms(self):
+        self.write_session(items=[github_thread("github-thread:nodisp")])
+        cases = (
+            ("bare", []),
+            ("single_item", ["github-thread:nodisp", "--commit", "abc123", "--files", "src/shared.py", "--summary", "s", "--why", "w", "--validation", "t=passed"]),
+            ("files_fix", ["--commit", "abc123", "--files", "src/shared.py", "--why", "w", "--validation", "t=passed"]),
+            ("stale_fix", ["--commit", "abc123", "--files", "src/shared.py", "--why", "w", "--validation", "t=passed", "--stale"]),
+            ("closed_fix", ["github-thread:nodisp", "--closed", "--commit", "abc123", "--files", "src/shared.py", "--summary", "s", "--why", "w", "--validation", "t=passed"]),
+        )
+        for label, extra in cases:
+            with self.subTest(case=label):
+                result = self.run_runtime_module("agent", "resolve", self.repo, self.pr, *extra)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["reason_code"], "MISSING_DISPOSITION")
+                self.assertEqual(payload["waiting_on"], "resolve_axis")
+                self.assertIn("--disposition", payload["remediation"]["summary"])
+        from gh_address_cr.core.session import load_session
+
+        session = load_session(self.repo, self.pr)
+        self.assertEqual(session["leases"], {})
+        self.assertNotIn("classification_evidence", session["items"]["github-thread:nodisp"])
 
 
 class ResolveHelpDiscoverabilityTest(unittest.TestCase):

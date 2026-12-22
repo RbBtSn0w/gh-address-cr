@@ -22,6 +22,7 @@ HANDOFF_PY = ROOT / "src" / "gh_address_cr" / "core" / "handoff.py"
 MODE_PRODUCER_MATRIX_MD = ROOT / "skill" / "references" / "mode-producer-matrix.md"
 OTEL_TRACING_CONTRACT_MD = README_MD
 AGENT_PROTOCOL_MD = ROOT / "skill" / "references" / "agent-protocol.md"
+CR_TRIAGE_CHECKLIST_MD = ROOT / "skill" / "references" / "cr-triage-checklist.md"
 COMPLETION_CONTRACT_MD = ROOT / "skill" / "references" / "completion-contract.md"
 FEEDBACK_MD = ROOT / "skill" / "references" / "feedback.md"
 STATUS_ACTION_MAP_MD = ROOT / "skill" / "references" / "status-action-map.md"
@@ -316,7 +317,7 @@ class SkillDocumentationContractTest(unittest.TestCase):
     def test_skill_guidance_exposes_only_the_current_canonical_protocol(self):
         text = read_repo_docs(SKILL_MD, AGENT_PROTOCOL_MD, STATUS_ACTION_MAP_MD, README_MD)
 
-        for current_contract in ("protocol `1.1`", "skill contract `1.1`", "`dispatch-receipt.v2`"):
+        for current_contract in ("protocol `1.1`", "skill contract `1.2`", "`dispatch-receipt.v2`"):
             with self.subTest(current_contract=current_contract):
                 self.assertIn(current_contract, text)
         for historical_guidance in (
@@ -704,7 +705,7 @@ class SkillDocumentationContractTest(unittest.TestCase):
         text = COMPATIBILITY_INVENTORY_MD.read_text(encoding="utf-8")
         self.assertIn("Current Public Contract", text)
         self.assertIn("protocol `1.1`", text)
-        self.assertIn("skill contract `1.1`", text)
+        self.assertIn("skill contract `1.2`", text)
         self.assertIn("`dispatch-receipt.v2`", text)
         self.assertNotIn("Compatibility Inventory", text)
         self.assertNotIn("Unsupported historical", text)
@@ -793,7 +794,7 @@ class SkillDocumentationContractTest(unittest.TestCase):
             self.assertIn(f"`{field}`", text)
         self.assertIn("current-login pending review count", text)
         self.assertIn("Use `--lean` or `--summary`", text)
-        self.assertIn("agent resolve --stale", text)
+        self.assertIn("agent resolve --disposition fix --why <why> --stale", text)
 
     def test_status_action_map_documents_agent_friction_recovery(self):
         text = (ROOT / "skill" / "references" / "status-action-map.md").read_text(encoding="utf-8")
@@ -804,6 +805,56 @@ class SkillDocumentationContractTest(unittest.TestCase):
         self.assertIn("--stale", text)
         self.assertIn("NO_ACTIVE_PR", text)
         self.assertIn("AMBIGUOUS_ACTIVE_PR", text)
+        self.assertIn("MISSING_DISPOSITION", text)
+
+    def test_skill_requires_reviewer_agnostic_triage_and_authority_boundaries(self):
+        skill_text = SKILL_MD.read_text(encoding="utf-8")
+        checklist_text = CR_TRIAGE_CHECKLIST_MD.read_text(encoding="utf-8")
+
+        self.assertIn("external observable contract or", skill_text)
+        self.assertIn("references/cr-triage-checklist.md", skill_text.split("## Reference Surface", 1)[0])
+        self.assertIn("MISSING_DISPOSITION", skill_text)
+        self.assertIn("advisory clues", skill_text)
+        self.assertIn("advisory clues only", checklist_text)
+
+    def test_triage_checklist_enforces_three_way_burden_of_proof_and_guardrails(self):
+        skill_text = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+        checklist_text = " ".join(CR_TRIAGE_CHECKLIST_MD.read_text(encoding="utf-8").split())
+
+        # Three-way burden of proof (fix / reject / defer)
+        self.assertIn("three-way burden of proof", checklist_text.lower())
+        self.assertIn("in-scope defect in current HEAD", checklist_text)
+        self.assertIn("concrete codebase, test, or explicit contract counter-evidence", checklist_text)
+        self.assertIn("cannot or should not be fixed in the current PR", checklist_text)
+        self.assertIn("outside PR scope", checklist_text)
+        self.assertIn("excessive blast radius", checklist_text)
+        self.assertIn("another stacked PR layer", checklist_text)
+        self.assertIn("follow-up target", checklist_text)
+
+        # Anti-over-deferral guardrails
+        self.assertIn("anti-over-deferral guardrails", checklist_text.lower())
+        self.assertIn("lazily", checklist_text.lower())
+        self.assertIn("locally fixable, in-scope defect", checklist_text)
+        self.assertIn("just to be safe", checklist_text)
+        self.assertIn("Class A", checklist_text)
+
+        # Anti-over-rejection guardrails (preserved)
+        self.assertIn("anti-over-rejection guardrails", checklist_text.lower())
+        self.assertIn("vague dismissal", checklist_text)
+        self.assertIn("unverified preference", checklist_text)
+        self.assertIn("low-risk optional improvements", checklist_text)
+        self.assertIn("non-contract-breaking", checklist_text)
+        self.assertIn("NEEDS_HUMAN", checklist_text)
+        self.assertIn("`defer` with clear rationale", checklist_text)
+        self.assertNotIn("speculative preference without defect", checklist_text)
+
+        # Path hygiene and thin-layer cross-reference in SKILL.md
+        self.assertNotIn("skill/references/", checklist_text)
+        self.assertNotIn("src/", checklist_text)
+        self.assertNotIn("docs/", checklist_text)
+        self.assertIn("three-way burden of proof", skill_text.lower())
+        self.assertIn("`fix`, `reject`, and `defer` each require concrete evidence or rationale", skill_text)
+        self.assertIn("confirmed locally fixable in-scope defects must not be lazily deferred", skill_text)
 
     def test_readme_defers_advanced_dispatch_details_until_after_first_read_contract(self):
         cli_text = CLI_REFERENCE_MD.read_text(encoding="utf-8")

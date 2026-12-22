@@ -75,13 +75,17 @@ def _build_fast_fix_context(
     is_decline = resolution != "fix"
     if stale_only:
         status_prefix = "STALE_RESOLUTION"
-        command_name = "agent resolve --stale"
+        command_name = (
+            f"agent resolve --disposition {resolution} --stale"
+            if is_decline
+            else "agent resolve --disposition fix --stale"
+        )
     elif is_decline:
         status_prefix = "DECLINE_ALL"
         command_name = f"agent resolve --disposition {resolution}"
     else:
         status_prefix = "FAST_FIX_ALL"
-        command_name = "agent resolve"
+        command_name = "agent resolve --disposition fix"
     rejected_status = f"{status_prefix}_REJECTED"
     if stale_only:
         input_waiting_on = "stale_resolution_input"
@@ -124,6 +128,14 @@ def _build_fast_fix_context(
                 waiting_on=input_waiting_on,
                 exit_code=2,
                 message=f"{command_name} requires --commit.",
+            )
+        if stale_only and not str(homogeneous_reason or "").strip():
+            raise WorkflowError(
+                status=rejected_status,
+                reason_code="MISSING_RESOLVE_ARGS",
+                waiting_on=input_waiting_on,
+                exit_code=2,
+                message=f"{command_name} requires --why.",
             )
     normalized_severity = _validate_requested_severity(
         severity,
@@ -215,7 +227,7 @@ def _enforce_fast_fix_routing(
     if any(is_stale_or_outdated_github_thread(item) for item in matches):
         next_action = (
             f"Use `gh-address-cr agent resolve {repo} {pr_number} "
-            "--commit <sha> --files <paths> --validation <cmd=passed> --stale` "
+            "--disposition fix --commit <sha> --files <paths> --validation <cmd=passed> --why <why> --stale` "
             "for stale or outdated GitHub review threads."
         )
         raise WorkflowError(
@@ -231,7 +243,7 @@ def _enforce_fast_fix_routing(
         next_action = (
             f"Run `{commands['batch_next']}` to claim the matching GitHub review threads and write a "
             "BatchActionResponse skeleton, then fill per-thread summary/why entries and submit it. "
-            "Rerun `agent resolve --why <why>` only for a homogeneous repeated concern."
+            "Rerun `agent resolve --disposition fix --why <why>` only for a homogeneous repeated concern."
         )
         raise WorkflowError(
             status=ctx.rejected_status,

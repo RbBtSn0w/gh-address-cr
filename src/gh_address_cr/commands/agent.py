@@ -96,6 +96,7 @@ def build_agent_manifest() -> dict:
         ],
         "constraints": {
             "max_parallel_claims": MAX_PARALLEL_CLAIMS,
+            "explicit_resolve_disposition": True,
         },
         "public_commands": sorted(PUBLIC_COMMANDS),
     }
@@ -360,8 +361,8 @@ def handle_agent_resolve(repo: str | None, passthrough: list[str]) -> int:
         "--disposition",
         choices=["fix", "trivial", "reject", "clarify", "defer"],
         default=None,
-        help="Disposition (primary axis): what to do with the selected thread(s) — "
-        "fix (default), trivial (doc/typo fast path), reject, clarify, or defer.",
+        help="Disposition (primary axis, required unless --input is used): explicit decision for "
+        "the selected thread(s) — fix, trivial (doc/typo fast path), reject, clarify, or defer.",
     )
     parser.add_argument("--stale", action="store_true", help="Condition (primary axis): resolve matching STALE/outdated threads.")
     parser.add_argument(
@@ -375,8 +376,8 @@ def handle_agent_resolve(repo: str | None, passthrough: list[str]) -> int:
     parser.add_argument("--input", help="Selection: BatchActionResponse JSON for per-thread evidence.")
     parser.add_argument(
         "--why",
-        help="Reason for a reject/clarify/defer disposition, or the shared "
-        "rationale for a homogeneous fix (files selection with a repeated concern).",
+        help="Explicit triage and resolution rationale (required for all non---input dispositions: "
+        "single fix/trivial, reject/clarify/defer, homogeneous fix, and stale fix).",
     )
     parser.add_argument("--agent-id")
     parser.add_argument("--commit")
@@ -396,9 +397,9 @@ def handle_agent_resolve(repo: str | None, passthrough: list[str]) -> int:
         _validate_resolve_mode(parsed)
         _validate_resolve_axes(parsed)
     except WorkflowError as exc:
+        _emit_resolve_telemetry_event(parsed, rejected_reason_code=exc.reason_code)
         return output_workflow_error(exc, repo=parsed.repo, pr_number=parsed.pr_number)
 
-    parsed.disposition = parsed.disposition or "fix"
     parsed.agent_id = parsed.agent_id or "agent"
     try:
         now_dt = None
@@ -406,10 +407,71 @@ def handle_agent_resolve(repo: str | None, passthrough: list[str]) -> int:
             now_dt = datetime.fromisoformat(parsed.now.replace("Z", "+00:00"))
         payload = _dispatch_agent_resolve(parsed, now_dt=now_dt)
     except WorkflowError as exc:
+        _emit_resolve_telemetry_event(parsed, rejected_reason_code=exc.reason_code)
         return output_workflow_error(exc, repo=parsed.repo, pr_number=parsed.pr_number)
+    _emit_resolve_telemetry_event(parsed)
     payload.setdefault("published", _resolve_published_flag(payload))
     write_json_summary(payload)
     return 0
+
+
+_RESOLVE_DISPOSITION_ENUM = frozenset({"fix", "trivial", "reject", "clarify", "defer"})
+
+
+def _resolve_selection_label(parsed: argparse.Namespace) -> str:
+    files_present = bool(parsed.files) or bool(parsed.file)
+    files_is_selection = files_present and (
+        not parsed.item_id or parsed.disposition in ("reject", "clarify", "defer")
+    )
+    sources = [
+        name
+        for name, present in (
+            ("item_id", bool(parsed.item_id)),
+            ("files", files_is_selection),
+            ("input", bool(parsed.input)),
+        )
+        if present
+    ]
+    if len(sources) > 1:
+        return "conflict"
+    return sources[0] if sources else "none"
+
+
+def _emit_resolve_telemetry_event(
+    parsed: argparse.Namespace,
+    *,
+    rejected_reason_code: str | None = None,
+) -> None:
+    """Emit low-cardinality resolve decision/rejection attributes without raw text or paths."""
+    try:
+        from gh_address_cr.core import otel_semconv
+        from gh_address_cr.core.telemetry_runtime import _REASON_CODE_PATTERN
+        from gh_address_cr.otel_tracing import add_current_span_event
+
+        raw_disposition = parsed.disposition
+        if parsed.input and raw_disposition is None:
+            disposition_label = "batch_input"
+        elif raw_disposition in _RESOLVE_DISPOSITION_ENUM:
+            disposition_label = str(raw_disposition)
+        else:
+            disposition_label = "missing"
+        condition_label = "closed" if parsed.closed else ("stale" if parsed.stale else "fresh")
+        attributes: dict[str, str | bool] = {
+            otel_semconv.GH_ADDRESS_CR_RESOLVE_DISPOSITION: disposition_label,
+            otel_semconv.GH_ADDRESS_CR_RESOLVE_SELECTION: _resolve_selection_label(parsed),
+            otel_semconv.GH_ADDRESS_CR_RESOLVE_CONDITION: condition_label,
+            otel_semconv.GH_ADDRESS_CR_RESOLVE_WHY_PRESENT: bool(str(parsed.why or "").strip()),
+            otel_semconv.GH_ADDRESS_CR_RESOLVE_PUBLISH_REQUESTED: bool(parsed.publish),
+        }
+        if rejected_reason_code is not None:
+            if _REASON_CODE_PATTERN.fullmatch(rejected_reason_code):
+                attributes[otel_semconv.GH_ADDRESS_CR_RESOLVE_REASON_CODE] = rejected_reason_code
+            add_current_span_event(otel_semconv.GH_ADDRESS_CR_RESOLVE_REJECTED_EVENT, attributes)
+            return
+        add_current_span_event(otel_semconv.GH_ADDRESS_CR_RESOLVE_DECIDED_EVENT, attributes)
+    except Exception:
+        # Telemetry is observed evidence and must stay fail-open.
+        return
 
 
 def _resolve_published_flag(payload: dict) -> bool:
@@ -445,18 +507,8 @@ def _validate_resolve_mode(parsed: argparse.Namespace) -> None:
         )
 
 
-def _validate_resolve_axes(parsed: argparse.Namespace) -> None:
-    """Reject conflicting selections and unsupported disposition/evidence shapes.
-
-    `--files`/`--file` is overloaded: for fix/trivial it is **evidence**
-    (which files were touched — always compatible with `item_id`, the normal
-    single-item-fix shape); for reject/clarify it is a **selection**
-    mechanism (files-scope collective decline, which `decline_item` does not
-    consume) — only then does `item_id` + `--files` become a genuine
-    same-axis conflict.
-    """
-    disposition = parsed.disposition or "fix"
-    if parsed.closed and (not parsed.item_id or parsed.stale or parsed.input or disposition == "trivial"):
+def _validate_batch_input_axes(parsed: argparse.Namespace, *, files_present: bool) -> None:
+    if parsed.closed:
         raise WorkflowError(
             status=protocol_codes.FAST_FIX_REJECTED,
             reason_code=protocol_codes.RESOLVE_AXIS_CONFLICT,
@@ -465,27 +517,105 @@ def _validate_resolve_axes(parsed: argparse.Namespace) -> None:
             message="--closed takes a single item_id with a fix, reject, clarify, or defer disposition; "
             "it cannot be combined with --stale, --input, --files selection, or --disposition trivial.",
         )
-    files_present = bool(parsed.files) or bool(parsed.file)
-    files_is_selection = files_present and disposition in ("reject", "clarify", "defer")
-    selection_sources = [
-        name
-        for name, present in (
-            ("item_id", bool(parsed.item_id)),
-            ("--files/--file", files_is_selection),
-            ("--input", bool(parsed.input)),
-        )
-        if present
-    ]
-    if len(selection_sources) > 1:
+    if parsed.item_id:
         raise WorkflowError(
             status=protocol_codes.FAST_FIX_REJECTED,
             reason_code=protocol_codes.RESOLVE_AXIS_CONFLICT,
             waiting_on="resolve_axis",
             exit_code=2,
             message=(
-                "agent resolve accepts exactly one selection source; got "
-                f"{', '.join(selection_sources)}. Use a single item_id, "
-                "--files/--file, or --input — not more than one."
+                "agent resolve accepts exactly one selection source; got item_id, --input. "
+                "Use a single item_id, --files/--file, or --input — not more than one."
+            ),
+        )
+    if parsed.disposition is not None:
+        # Every batch item's resolution lives inside the BatchActionResponse.
+        # A top-level disposition would duplicate or override those decisions.
+        raise WorkflowError(
+            status=protocol_codes.FAST_FIX_REJECTED,
+            reason_code=protocol_codes.RESOLVE_EVIDENCE_INCOHERENT,
+            waiting_on="resolve_axis",
+            exit_code=2,
+            message=(
+                "agent resolve --input <batch-response.json> does not accept a top-level "
+                "--disposition. Set each item's resolution inside the BatchActionResponse "
+                "JSON instead."
+            ),
+        )
+    unsupported_batch_flags = [
+        flag
+        for flag, present in (
+            ("--agent-id", parsed.agent_id is not None),
+            ("--commit", bool(parsed.commit)),
+            ("--files/--file", files_present),
+            ("--summary", bool(parsed.summary)),
+            ("--why", bool(parsed.why)),
+            ("--severity", bool(parsed.severity)),
+            ("--severity-note", bool(parsed.severity_note)),
+            ("--review-priority", bool(parsed.review_priority)),
+            ("--validation", bool(parsed.validation)),
+            ("--stale", bool(parsed.stale)),
+        )
+        if present
+    ]
+    if unsupported_batch_flags:
+        raise WorkflowError(
+            status=protocol_codes.FAST_FIX_REJECTED,
+            reason_code=protocol_codes.RESOLVE_EVIDENCE_INCOHERENT,
+            waiting_on="resolve_axis",
+            exit_code=2,
+            message=(
+                "agent resolve --input <batch-response.json> does not accept top-level flags: "
+                f"{', '.join(unsupported_batch_flags)}. Put per-item decisions and evidence "
+                "inside the BatchActionResponse JSON."
+            ),
+        )
+
+
+def _validate_resolve_axes(parsed: argparse.Namespace) -> None:
+    """Reject missing disposition, conflicting selections, and unsupported evidence shapes.
+
+    `--files`/`--file` is overloaded: for fix/trivial it is **evidence**
+    (which files were touched — always compatible with `item_id`, the normal
+    single-item-fix shape); for reject/clarify/defer it is a **selection**
+    mechanism (files-scope collective decline, which `decline_item` does not
+    consume) — only then does `item_id` + `--files` become a genuine
+    same-axis conflict.
+    """
+    files_present = bool(parsed.files) or bool(parsed.file)
+    if parsed.input:
+        _validate_batch_input_axes(parsed, files_present=files_present)
+        return
+    if parsed.disposition is None:
+        raise WorkflowError(
+            status=protocol_codes.FAST_FIX_REJECTED,
+            reason_code=protocol_codes.MISSING_DISPOSITION,
+            waiting_on="resolve_axis",
+            exit_code=2,
+            message=(
+                "agent resolve requires an explicit --disposition <fix|trivial|reject|clarify|defer> "
+                "(or use --input <batch-response.json> for per-thread batch evidence)."
+            ),
+        )
+    disposition = parsed.disposition
+    if parsed.closed and (not parsed.item_id or parsed.stale or disposition == "trivial"):
+        raise WorkflowError(
+            status=protocol_codes.FAST_FIX_REJECTED,
+            reason_code=protocol_codes.RESOLVE_AXIS_CONFLICT,
+            waiting_on="resolve_axis",
+            exit_code=2,
+            message="--closed takes a single item_id with a fix, reject, clarify, or defer disposition; "
+            "it cannot be combined with --stale, --input, --files selection, or --disposition trivial.",
+        )
+    if parsed.item_id and files_present and disposition in ("reject", "clarify", "defer"):
+        raise WorkflowError(
+            status=protocol_codes.FAST_FIX_REJECTED,
+            reason_code=protocol_codes.RESOLVE_AXIS_CONFLICT,
+            waiting_on="resolve_axis",
+            exit_code=2,
+            message=(
+                "agent resolve accepts exactly one selection source; got item_id, --files/--file. "
+                "Use a single item_id, --files/--file, or --input — not more than one."
             ),
         )
     if disposition in ("reject", "clarify", "defer") and (parsed.commit or parsed.validation):
@@ -500,49 +630,6 @@ def _validate_resolve_axes(parsed: argparse.Namespace) -> None:
                 "for code changes)."
             ),
         )
-    if parsed.input and parsed.disposition is not None:
-        # Every batch item's resolution lives inside the BatchActionResponse.
-        # A top-level disposition would duplicate or override those decisions.
-        raise WorkflowError(
-            status=protocol_codes.FAST_FIX_REJECTED,
-            reason_code=protocol_codes.RESOLVE_EVIDENCE_INCOHERENT,
-            waiting_on="resolve_axis",
-            exit_code=2,
-            message=(
-                "agent resolve --input <batch-response.json> does not accept a top-level "
-                "--disposition. Set each item's resolution inside the BatchActionResponse "
-                "JSON instead."
-            ),
-        )
-    if parsed.input:
-        unsupported_batch_flags = [
-            flag
-            for flag, present in (
-                ("--agent-id", parsed.agent_id is not None),
-                ("--commit", bool(parsed.commit)),
-                ("--files/--file", files_present),
-                ("--summary", bool(parsed.summary)),
-                ("--why", bool(parsed.why)),
-                ("--severity", bool(parsed.severity)),
-                ("--severity-note", bool(parsed.severity_note)),
-                ("--review-priority", bool(parsed.review_priority)),
-                ("--validation", bool(parsed.validation)),
-                ("--stale", bool(parsed.stale)),
-            )
-            if present
-        ]
-        if unsupported_batch_flags:
-            raise WorkflowError(
-                status=protocol_codes.FAST_FIX_REJECTED,
-                reason_code=protocol_codes.RESOLVE_EVIDENCE_INCOHERENT,
-                waiting_on="resolve_axis",
-                exit_code=2,
-                message=(
-                    "agent resolve --input <batch-response.json> does not accept top-level flags: "
-                    f"{', '.join(unsupported_batch_flags)}. Put per-item decisions and evidence "
-                    "inside the BatchActionResponse JSON."
-                ),
-            )
 
 
 def _dispatch_decline_resolution(parsed: argparse.Namespace, *, now_dt: datetime | None) -> dict:
@@ -566,16 +653,24 @@ def _dispatch_decline_resolution(parsed: argparse.Namespace, *, now_dt: datetime
 
 def _dispatch_stale_resolution(parsed: argparse.Namespace, *, now_dt: datetime | None) -> dict:
     # A files selection is sufficient to route stale fixes.
-    if not parsed.commit:
+    if not str(parsed.commit or "").strip():
         raise WorkflowError(
             status="STALE_RESOLUTION_REJECTED",
             reason_code=protocol_codes.MISSING_FIX_REPLY_COMMIT_HASH,
             waiting_on="stale_resolution_input",
             exit_code=2,
-            message="agent resolve --stale requires --commit.",
+            message="agent resolve --disposition fix --stale requires --commit.",
+        )
+    if not str(parsed.why or "").strip():
+        raise WorkflowError(
+            status="STALE_RESOLUTION_REJECTED",
+            reason_code="MISSING_RESOLVE_ARGS",
+            waiting_on="stale_resolution_input",
+            exit_code=2,
+            message="agent resolve --disposition fix --stale requires --why.",
         )
     files = _parse_agent_files(parsed.files, parsed.file) or _changed_files_for_commit(
-        parsed.commit, rejected_status="STALE_RESOLUTION_REJECTED", command_name="agent resolve --stale"
+        parsed.commit, rejected_status="STALE_RESOLUTION_REJECTED", command_name="agent resolve --disposition fix --stale"
     )
     return workflow_matching.fast_fix_matching_threads(
         parsed.repo,
@@ -588,19 +683,20 @@ def _dispatch_stale_resolution(parsed: argparse.Namespace, *, now_dt: datetime |
         stale_only=True,
         severity=parsed.severity,
         severity_note=parsed.severity_note,
+        homogeneous_reason=parsed.why,
         publish=parsed.publish,
         now=now_dt,
     )
 
 
 def _dispatch_match_all_resolution(parsed: argparse.Namespace, *, now_dt: datetime | None) -> dict:
-    if not parsed.commit:
+    if not str(parsed.commit or "").strip():
         raise WorkflowError(
             status=protocol_codes.FAST_FIX_ALL_REJECTED,
             reason_code=protocol_codes.MISSING_FIX_REPLY_COMMIT_HASH,
             waiting_on="fast_fix_input",
             exit_code=2,
-            message="agent resolve requires --commit, or pass an <item_id> for a single-thread fix.",
+            message="agent resolve --disposition fix requires --commit, or pass an <item_id> for a single-thread fix.",
         )
     files = _parse_agent_files(parsed.files, parsed.file) or _changed_files_for_commit(parsed.commit)
     return workflow_matching.fast_fix_matching_threads(
@@ -628,7 +724,7 @@ def _require_single_fix_args(parsed: argparse.Namespace) -> None:
             ("--summary", parsed.summary),
             ("--why", parsed.why),
         )
-        if not value
+        if not str(value or "").strip()
     ]
     if missing:
         raise WorkflowError(

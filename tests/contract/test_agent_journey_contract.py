@@ -137,20 +137,21 @@ class AgentJourneyTestCase(PythonScriptTestCase):
         return {"status": status, "_exit_code": result.returncode, "_output": output}
 
     def placeholder_values(self) -> dict[str, str]:
-        # What an agent knows after making its fix; any other placeholder is not fillable.
+        # What an agent knows after triaging the review thread; any other placeholder is not fillable.
         return {
             "<agent_id>": AGENT_ID,
             "<sha>": self.head_sha,
             "<paths>": "app.py",
             "<text>": "Re-raise the last exception after the final retry.",
             "<why>": "Callers must see the failure instead of a stale-cache None.",
+            "<clarify|defer|reject>": "clarify",
             "<cmd=passed>": "python3 -m unittest tests.test_app=passed",
         }
 
     def run_command_line(self, command: str) -> dict:
         for placeholder, value in self.placeholder_values().items():
             command = command.replace(placeholder, shlex.quote(value))
-        self.assertNotRegex(command, r"<[a-z_=]+>", f"primary_action has a placeholder an agent cannot fill: {command}")
+        self.assertNotRegex(command, r"<[a-z_|=]+>", f"primary_action has a placeholder an agent cannot fill: {command}")
         argv = shlex.split(command)
         self.assertEqual(argv[0], "gh-address-cr", f"primary_action is not a runtime command: {command}")
         if argv[1] == "final-gate":
@@ -193,17 +194,21 @@ class AgentJourneyTestCase(PythonScriptTestCase):
 
     # -- agent policies ---------------------------------------------------
 
-    def literal_follower(self) -> dict:
-        """Run the README loop: execute a non-null `primary_action.command`, then
-        rerun `address`. Skeletons and placeholders are filled with the agent's fix."""
+    def literal_follower(self, *, resolve_choice: str = "resolve_fix") -> dict:
+        """Run the README loop: execute `primary_action.command`, or pick a symmetric
+        branch from `primary_action.options` when an unclassified thread awaits triage."""
         summary = self.runtime("address", self.repo, self.pr, "--lean")
         for _ in range(MAX_STEPS):
             action = summary.get("primary_action") or {}
             kind = action.get("kind")
             if kind == "complete":
                 return summary
-            if action.get("command"):
-                result = self.run_command_line(action["command"])
+            chosen_command = action.get("command")
+            if chosen_command is None and isinstance(action.get("options"), dict):
+                self.assertEqual(set(action["options"]), {"resolve_fix", "resolve_decline_item"})
+                chosen_command = action["options"][resolve_choice]
+            if chosen_command:
+                result = self.run_command_line(chosen_command)
                 if result.get("status") == "REQUEST_REJECTED":
                     return result
                 if result.get("response_skeleton_path"):
@@ -217,11 +222,12 @@ class AgentJourneyTestCase(PythonScriptTestCase):
         self.fail(f"journey did not finish in {MAX_STEPS} steps:\n{self.describe_trace()}")
 
     def skill_follower(self) -> dict:
-        """Follow SKILL.md: `agent resolve` per thread, then publish and final-gate."""
+        """Follow SKILL.md: explicit disposition `agent resolve` per thread, then publish and final-gate."""
         summary = self.runtime("address", self.repo, self.pr, "--lean")
         item_id = summary["primary_action"]["item_id"]
         self.runtime(
             "agent", "resolve", self.repo, self.pr, item_id,
+            "--disposition", "fix",
             "--commit", self.head_sha,
             "--files", "app.py",
             "--summary", "Re-raise the last exception after the final retry.",
@@ -251,11 +257,19 @@ class AgentJourneyHarnessTests(AgentJourneyTestCase):
 
 class AgentJourneyContractTests(AgentJourneyTestCase):
     def test_i1_every_primary_action_command_is_accepted(self):
-        result = self.literal_follower()
+        result = self.literal_follower(resolve_choice="resolve_fix")
 
         rejected = [row for row in self.trace if row["status"] == "REQUEST_REJECTED"]
         self.assertEqual(rejected, [], f"primary_action led to a rejection:\n{self.describe_trace()}")
         self.assertEqual(result.get("status"), "PASSED", self.describe_trace())
+
+    def test_i1_primary_action_decline_option_is_accepted_without_rejection(self):
+        result = self.literal_follower(resolve_choice="resolve_decline_item")
+
+        rejected = [row for row in self.trace if row["status"] == "REQUEST_REJECTED"]
+        self.assertEqual(rejected, [], f"primary_action decline option led to a rejection:\n{self.describe_trace()}")
+        self.assertEqual(result.get("status"), "PASSED", self.describe_trace())
+        self.assertIn("Dispositions: fix=0, clarify=1, defer=0, reject=0", result["_output"])
 
     def test_i2_skill_path_session_reports_clean_telemetry(self):
         result = self.skill_follower()
@@ -318,6 +332,7 @@ class AgentJourneyContractTests(AgentJourneyTestCase):
         summary = self.runtime("address", self.repo, self.pr, "--lean")
         item_id = summary["primary_action"]["item_id"]
         resolve_args = (
+            "--disposition", "fix",
             "--files", "app.py",
             "--summary", "Re-raise the last exception after the final retry.",
             "--why", "Callers must see the failure instead of a stale-cache None.",
@@ -431,6 +446,7 @@ class ClosedThreadReplyContractTests(AgentJourneyTestCase):
 
         result = self.runtime(
             "agent", "resolve", self.repo, self.pr, "github-thread:PRRT_journey1", "--closed",
+            "--disposition", "fix",
             "--commit", self.head_sha,
             "--files", "app.py",
             "--summary", "Re-raise the last exception after the final retry.",
@@ -467,6 +483,7 @@ class ClosedThreadReplyContractTests(AgentJourneyTestCase):
 
         result = self.runtime(
             "agent", "resolve", self.repo, self.pr, "github-thread:PRRT_journey1", "--closed",
+            "--disposition", "fix",
             "--commit", self.head_sha,
             "--files", "app.py",
             "--summary", "Re-raise the last exception after the final retry.",
@@ -534,6 +551,7 @@ class ClosedThreadReplyContractTests(AgentJourneyTestCase):
 
         result = self.runtime(
             "agent", "resolve", self.repo, self.pr, "github-thread:PRRT_journey1",
+            "--disposition", "fix",
             "--commit", self.head_sha, "--files", "app.py", "--summary", "s", "--why", "w",
             "--validation", "u=passed", "--agent-id", AGENT_ID,
         )

@@ -16,6 +16,7 @@ from gh_address_cr.core.logic_validation import generate_logic_validation_signal
 from gh_address_cr.core.parallel_reads import gather_reads
 from gh_address_cr.core.runtime_kernel.final_gate import (
     COUNT_KEYS,
+    DISPOSITION_KEYS,
     FAILURE_ORDER,
     FINAL_GATE_BLOCKING_GITHUB_ITEMS,
     FINAL_GATE_BLOCKING_LOCAL_ITEMS,
@@ -63,6 +64,11 @@ class GateResult:
     reply_evidence_blockers: list[dict[str, Any]] | None = None
     historical_reply_items: list[dict[str, Any]] | None = None
     stack_context: dict[str, Any] | None = None
+    disposition_counts: dict[str, int] | None = None
+
+    def resolved_disposition_counts(self) -> dict[str, int]:
+        raw = self.disposition_counts or {}
+        return {key: int(raw.get(key, 0)) for key in DISPOSITION_KEYS}
 
     @property
     def passed(self) -> bool:
@@ -125,6 +131,7 @@ class GateResult:
             "logic_validation_signals": list(self.logic_validation_signals or []),
             "reply_evidence_blockers": list(self.reply_evidence_blockers or []),
             "historical_reply_items": list(self.historical_reply_items or []),
+            "disposition_counts": self.resolved_disposition_counts(),
         }
 
 
@@ -265,6 +272,7 @@ def evaluate_final_gate(
         reply_evidence_blockers=list(projection.missing_reply_items),
         historical_reply_items=list(projection.historical_reply_items),
         stack_context=cached_stack_context(dict(session)),
+        disposition_counts=dict(projection.disposition_counts),
     )
 
 
@@ -454,7 +462,8 @@ def _final_gate_commands(repo: str, pr_number: str) -> dict[str, str]:
         "publish": command_templates.publish(repo, pr_number),
         "final_gate": command_templates.final_gate(repo, pr_number),
         "batch_next": command_templates.batch_next(repo, pr_number),
-        "resolve": command_templates.resolve_single(repo, pr_number),
+        "resolve_fix": command_templates.resolve_single(repo, pr_number),
+        "resolve_decline_item": command_templates.resolve_item_decline(repo, pr_number),
         "resolve_batch": command_templates.resolve_batch(repo, pr_number),
         "resolve_homogeneous": command_templates.resolve_homogeneous(repo, pr_number),
         "resolve_decline": command_templates.resolve_decline(repo, pr_number),

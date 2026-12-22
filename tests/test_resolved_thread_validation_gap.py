@@ -193,6 +193,7 @@ class ValidationEvidenceIngestTest(PythonScriptTestCase):
 
         result = self.run_runtime_module(
             "agent", "resolve", self.repo, self.pr, "github-thread:PRRT_recon",
+            "--disposition", "fix",
             "--commit", "abc1234",
             "--files", "src/recon.py",
             "--summary", "Removed the import.",

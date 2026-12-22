@@ -1446,3 +1446,189 @@ class FinalGateTestCase(unittest.TestCase):
         )
         self.assertNotIn("inefficiency flags present", guidance)
         self.assertNotIn("Telemetry diagnostics:", guidance)
+
+    def test_disposition_counts_projection_and_reporting_are_advisory_only(self):
+        from gh_address_cr.commands.final_gate import (
+            build_completion_summary_model,
+            emit_final_gate_result,
+            write_native_final_gate_artifacts,
+        )
+        from gh_address_cr.core import paths as core_paths
+
+        repo = "octo/example"
+        pr_number = "77"
+        session = {
+            "repo": repo,
+            "pr_number": pr_number,
+            "items": {
+                "github-thread:T_FIX": {
+                    "item_id": "github-thread:T_FIX",
+                    "item_kind": "github_thread",
+                    "thread_id": "T_FIX",
+                    "state": "published",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "publish_resolution": "fix",
+                    "reply_evidence": {"reply_url": "https://example.test/r/1", "author_login": "agent-login"},
+                    "validation_commands": [{"command": "pytest", "result": "passed"}],
+                },
+                "github-thread:T_CLARIFY": {
+                    "item_id": "github-thread:T_CLARIFY",
+                    "item_kind": "github_thread",
+                    "thread_id": "T_CLARIFY",
+                    "state": "published",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "publish_resolution": "clarify",
+                    "reply_evidence": {"reply_url": "https://example.test/r/2", "author_login": "agent-login"},
+                },
+                "github-thread:T_DEFER": {
+                    "item_id": "github-thread:T_DEFER",
+                    "item_kind": "github_thread",
+                    "thread_id": "T_DEFER",
+                    "state": "published",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "accepted_response": {"resolution": "defer"},
+                    "reply_evidence": {"reply_url": "https://example.test/r/3", "author_login": "agent-login"},
+                },
+                "github-thread:T_REJECT": {
+                    "item_id": "github-thread:T_REJECT",
+                    "item_kind": "github_thread",
+                    "thread_id": "T_REJECT",
+                    "state": "published",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "classification_evidence": {"classification": "reject", "note": "Out of contract."},
+                    "reply_evidence": {"reply_url": "https://example.test/r/4", "author_login": "agent-login"},
+                },
+                "github-thread:T_HIST": {
+                    "item_id": "github-thread:T_HIST",
+                    "item_kind": "github_thread",
+                    "thread_id": "T_HIST",
+                    "state": "closed",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "historical_remote_only": True,
+                },
+            },
+        }
+        remote_threads = [
+            {"id": tid, "isResolved": True}
+            for tid in ("T_FIX", "T_CLARIFY", "T_DEFER", "T_REJECT", "T_HIST")
+        ]
+        result = self.evaluate(session, remote_threads=remote_threads)
+
+        self.assertTrue(result.passed)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.resolved_disposition_counts(), {"fix": 1, "clarify": 1, "defer": 1, "reject": 1})
+        machine = result.to_machine_summary()
+        self.assertEqual(machine["disposition_counts"], {"fix": 1, "clarify": 1, "defer": 1, "reject": 1})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"GH_ADDRESS_CR_STATE_DIR": tmp}, clear=False):
+                core_paths.workspace_dir(repo, pr_number).mkdir(parents=True, exist_ok=True)
+                summary_path, telemetry_report = write_native_final_gate_artifacts(repo, pr_number, "disp-audit", result)
+                audit_text = summary_path.read_text(encoding="utf-8")
+                self.assertIn("## Disposition Summary", audit_text)
+                self.assertIn("- fix: 1", audit_text)
+                self.assertIn("- clarify: 1", audit_text)
+                self.assertIn("- defer: 1", audit_text)
+                self.assertIn("- reject: 1", audit_text)
+
+                model = build_completion_summary_model(result, telemetry_report)
+                self.assertEqual(model["disposition_summary"], "fix=1, clarify=1, defer=1, reject=1")
+                self.assertIn("dispositions: fix=1, clarify=1, defer=1, reject=1", model["line"])
+                self.assertIn("- **Dispositions**: fix=1, clarify=1, defer=1, reject=1", model["markdown"])
+
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    emit_final_gate_result(result, summary_path=summary_path, telemetry_report=telemetry_report)
+                self.assertIn("Dispositions: fix=1, clarify=1, defer=1, reject=1", buf.getvalue())
+
+    def test_all_fix_dispositions_never_block_final_gate(self):
+        session = {
+            "repo": "octo/example",
+            "pr_number": "77",
+            "items": {
+                f"github-thread:T_{idx}": {
+                    "item_id": f"github-thread:T_{idx}",
+                    "item_kind": "github_thread",
+                    "thread_id": f"T_{idx}",
+                    "state": "published",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "publish_resolution": "fix",
+                    "reply_evidence": {"reply_url": f"https://example.test/r/{idx}", "author_login": "agent-login"},
+                    "validation_commands": [{"command": "pytest", "result": "passed"}],
+                }
+                for idx in range(3)
+            },
+        }
+        result = self.evaluate(
+            session,
+            remote_threads=[{"id": f"T_{idx}", "isResolved": True} for idx in range(3)],
+        )
+
+        self.assertTrue(result.passed)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.resolved_disposition_counts(), {"fix": 3, "clarify": 0, "defer": 0, "reject": 0})
+
+    def test_final_gate_emits_low_cardinality_disposition_span_event(self):
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        from gh_address_cr.commands.final_gate import _emit_final_gate_dispositions_telemetry
+
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        tracer = provider.get_tracer("test_final_gate_dispositions")
+
+        with tracer.start_as_current_span("gh-address-cr.cli"):
+            _emit_final_gate_dispositions_telemetry({"fix": 2, "clarify": 1, "defer": 0, "reject": 3})
+
+        spans = exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        events = [e for e in spans[0].events if e.name == "gh_address_cr.final_gate.dispositions"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            dict(events[0].attributes or {}),
+            {
+                "gh_address_cr.disposition.fix_count": 2,
+                "gh_address_cr.disposition.clarify_count": 1,
+                "gh_address_cr.disposition.defer_count": 0,
+                "gh_address_cr.disposition.reject_count": 3,
+            },
+        )
+
+    def test_disposition_counts_prefer_accepted_local_resolution_over_classification(self):
+        session = {
+            "repo": "octo/example",
+            "pr_number": "77",
+            "items": {
+                "local-finding:1": {
+                    "item_id": "local-finding:1",
+                    "item_kind": "local_finding",
+                    "state": "reject",
+                    "status": "DROPPED",
+                    "blocking": False,
+                    "handled": True,
+                    "classification_evidence": {"classification": "fix"},
+                },
+                "local-finding:2": {
+                    "item_id": "local-finding:2",
+                    "item_kind": "local_finding",
+                    "state": "fixed",
+                    "status": "CLOSED",
+                    "blocking": False,
+                    "handled": True,
+                    "classification_evidence": {"classification": "defer"},
+                    "validation_evidence": [{"command": "pytest", "result": "passed"}],
+                },
+            },
+        }
+        result = self.evaluate(session)
+        self.assertTrue(result.passed)
+        self.assertEqual(result.resolved_disposition_counts(), {"fix": 1, "clarify": 0, "defer": 0, "reject": 1})

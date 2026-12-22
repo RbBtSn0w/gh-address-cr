@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
@@ -63,6 +63,7 @@ COUNT_KEYS = (
     "logic_validation_advisory_count",
     "pr_checks_missing_count",
 )
+DISPOSITION_KEYS = ("fix", "clarify", "defer", "reject")
 
 FAILURE_ORDER = (
     (FINAL_GATE_UNRESOLVED_REMOTE_THREADS, "unresolved_remote_threads_count", "remote_threads"),
@@ -133,6 +134,7 @@ class FinalGateProjection:
     logic_validation_signals: tuple[JsonDict, ...] = ()
     blocking_logic_validation_signals: tuple[JsonDict, ...] = ()
     advisory_logic_validation_signals: tuple[JsonDict, ...] = ()
+    disposition_counts: dict[str, int] = field(default_factory=lambda: {key: 0 for key in DISPOSITION_KEYS})
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,11 @@ def project_final_gate(
         # Checks were required but none exist: zero checks cannot prove they are green.
         "pr_checks_missing_count": 1 if check_requirement and not check_rows else 0,
     }
+    disposition_counts = {key: 0 for key in DISPOSITION_KEYS}
+    for item in items:
+        disposition = _item_disposition(item)
+        if disposition is not None:
+            disposition_counts[disposition] += 1
     return FinalGateProjection(
         counts={key: counts[key] for key in COUNT_KEYS},
         unresolved_remote_threads=unresolved_remote_threads,
@@ -311,6 +318,7 @@ def project_final_gate(
         logic_validation_signals=tuple(logic_validation_signals),
         blocking_logic_validation_signals=blocking_logic_validation_signals,
         advisory_logic_validation_signals=advisory_logic_validation_signals,
+        disposition_counts=disposition_counts,
     )
 
 
@@ -374,6 +382,42 @@ def _item_kind(item: Mapping[str, Any]) -> str:
 
 def _state(item: Mapping[str, Any]) -> str:
     return str(item.get("state") or item.get("status") or "").lower()
+
+
+_LOCAL_STATE_TO_DISPOSITION = {
+    "fixed": "fix",
+    "clarify": "clarify",
+    "defer": "defer",
+    "reject": "reject",
+}
+_LOCAL_STATUS_TO_DISPOSITION = {
+    "CLOSED": "fix",
+    "CLARIFIED": "clarify",
+    "DEFERRED": "defer",
+    "DROPPED": "reject",
+}
+
+
+def _item_disposition(item: Mapping[str, Any]) -> str | None:
+    accepted = item.get("accepted_response")
+    classification = item.get("classification_evidence")
+    local_resolution: str | None = None
+    if _item_kind(item) != "github_thread" and item.get("handled") is True:
+        local_resolution = _LOCAL_STATE_TO_DISPOSITION.get(str(item.get("state") or "").strip().lower())
+        if local_resolution is None:
+            local_resolution = _LOCAL_STATUS_TO_DISPOSITION.get(str(item.get("status") or "").strip().upper())
+    candidates = (
+        item.get("publish_resolution"),
+        accepted.get("resolution") if isinstance(accepted, Mapping) else None,
+        local_resolution,
+        classification.get("classification") if isinstance(classification, Mapping) else None,
+        item.get("decision"),
+    )
+    for raw in candidates:
+        normalized = str(raw or "").strip().lower()
+        if normalized in DISPOSITION_KEYS:
+            return normalized
+    return None
 
 
 def thread_identifier(row: Mapping[str, Any]) -> str | None:

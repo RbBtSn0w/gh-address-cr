@@ -74,6 +74,8 @@ class WorkflowGapRecoveryLeaseContractTests(PythonScriptTestCase):
             self.repo,
             self.pr,
             "github-thread:THREAD_LOCKED",
+            "--disposition",
+            "fix",
             "--agent-id",
             "codex-1",
             "--commit",

@@ -105,6 +105,19 @@ class TestRemediation(unittest.TestCase):
         self.assertIn("--stale", result["command"])
         self.assertIn("--commit", result["command"])
 
+    def test_missing_disposition_points_to_explicit_triage_and_address(self):
+        result = remediation_for(protocol_codes.MISSING_DISPOSITION, repo="owner/repo", pr_number="123")
+
+        self.assertIn("--disposition", result["summary"])
+        self.assertIn("--why", result["summary"])
+        self.assertEqual(result["command"], command_templates.address("owner/repo", "123"))
+
+    def test_missing_resolve_args_routes_to_address_not_submit(self):
+        result = remediation_for("MISSING_RESOLVE_ARGS", repo="owner/repo", pr_number="123")
+
+        self.assertIn("--why", result["summary"])
+        self.assertEqual(result["command"], command_templates.address("owner/repo", "123"))
+
     def test_open_missing_family_is_absorbed_by_the_prefix_rule(self):
         # `required_response_field` mints codes from f"MISSING_{field.upper()}", so codes
         # that exist in no table must still resolve to something actionable.

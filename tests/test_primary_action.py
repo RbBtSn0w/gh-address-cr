@@ -125,7 +125,54 @@ class PrimaryActionProjectionTests(unittest.TestCase):
 
         self.assertEqual(action["kind"], "resolve")
         self.assertEqual(action["item_id"], "github-thread:z")
-        self.assertTrue(action["command"].startswith("gh-address-cr agent resolve octo/example 77 github-thread:z "))
+        self.assertIsNone(action["command"])
+        self.assertNotIn("fix it", action["why_now"].lower())
+        options = action["options"]
+        self.assertEqual(set(options), {"resolve_fix", "resolve_decline_item"})
+        self.assertTrue(
+            options["resolve_fix"].startswith("gh-address-cr agent resolve octo/example 77 github-thread:z --disposition fix ")
+        )
+        self.assertTrue(
+            options["resolve_decline_item"].startswith(
+                "gh-address-cr agent resolve octo/example 77 github-thread:z --disposition <clarify|defer|reject> "
+            )
+        )
+
+    def test_classified_thread_emits_matching_single_command(self):
+        for classification, expected_fragment in (
+            ("fix", "--disposition fix --commit <sha>"),
+            ("clarify", "--disposition clarify --why <text>"),
+            ("defer", "--disposition defer --why <text>"),
+            ("reject", "--disposition reject --why <text>"),
+        ):
+            with self.subTest(classification=classification):
+                session = {
+                    "items": {
+                        "github-thread:1": {
+                            "item_id": "github-thread:1",
+                            "item_kind": "github_thread",
+                            "state": "open",
+                            "blocking": True,
+                            "classification_evidence": {
+                                "classification": classification,
+                                "note": "explicit triage rationale",
+                            },
+                        }
+                    }
+                }
+                action = project_primary_action(
+                    repo="octo/example",
+                    pr_number="77",
+                    command="address",
+                    status="BLOCKED",
+                    reason_code="WAITING_FOR_SIMPLE_ADDRESS",
+                    waiting_on="agent_fix",
+                    session=session,
+                )
+                self.assertEqual(action["kind"], "resolve")
+                self.assertIsNotNone(action["command"])
+                self.assertIn(expected_fragment, action["command"])
+                self.assertNotIn("options", action)
 
     def test_published_side_effect_waits_for_remote_convergence(self):
         session = {
@@ -302,6 +349,92 @@ class PrimaryActionProjectionTests(unittest.TestCase):
         self.assertEqual(len(long["comment_excerpt"]), 500)
         self.assertTrue(long["comment_excerpt_truncated"])
         self.assertEqual(long["full_comment_command"], "gh-address-cr threads octo/example 77")
+
+    def test_options_based_primary_action_counts_as_single_step_executable_in_telemetry(self):
+        from unittest.mock import patch
+
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        from gh_address_cr.commands.high_level import _record_recommendation_observation
+
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        tracer = provider.get_tracer("test_primary_action_telemetry")
+
+        session = {
+            "items": {
+                "github-thread:1": {
+                    "item_id": "github-thread:1",
+                    "item_kind": "github_thread",
+                    "state": "open",
+                    "blocking": True,
+                }
+            },
+            "metadata": {},
+        }
+        action = project_primary_action(
+            repo="octo/example",
+            pr_number="77",
+            command="address",
+            status="BLOCKED",
+            reason_code="WAITING_FOR_SIMPLE_ADDRESS",
+            waiting_on="agent_fix",
+            session=session,
+        )
+        self.assertIsNone(action["command"])
+        self.assertIn("options", action)
+
+        with patch("gh_address_cr.commands.high_level.session_store.save_session"):
+            with tracer.start_as_current_span("gh-address-cr.cli"):
+                _record_recommendation_observation("octo/example", "77", session, action)
+
+        events = [e for e in exporter.get_finished_spans()[0].events if e.name == "gh_address_cr.primary_action.projected"]
+        self.assertEqual(len(events), 1)
+        attrs = dict(events[0].attributes or {})
+        self.assertTrue(attrs["gh_address_cr.primary_action.executable"])
+        self.assertEqual(attrs["gh_address_cr.primary_action.commands_to_first_action"], 1)
+
+    def test_emit_native_summary_human_renders_both_primary_action_options(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        from gh_address_cr.commands.high_level import _emit_native_summary
+
+        summary = {
+            "repo": "octo/example",
+            "pr_number": "77",
+            "status": "BLOCKED",
+            "reason_code": "WAITING_FOR_SIMPLE_ADDRESS",
+            "next_action": "Evaluate thread.",
+            "primary_action": {
+                "kind": "resolve",
+                "command": None,
+                "item_id": "github-thread:1",
+                "why_now": "Evaluate first.",
+                "requires_human": False,
+                "options": {
+                    "resolve_fix": "gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition fix",
+                    "resolve_decline_item": "gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition <clarify|defer|reject> --why <text>",
+                },
+            },
+        }
+        buf = io.StringIO()
+        with (
+            patch("gh_address_cr.commands.high_level._persist_machine_summary"),
+            contextlib.redirect_stdout(buf),
+        ):
+            _emit_native_summary(summary, human=True)
+        out = buf.getvalue()
+        self.assertIn("Next: resolve", out)
+        self.assertIn("- resolve_fix: gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition fix", out)
+        self.assertIn(
+            "- resolve_decline_item: gh-address-cr agent resolve octo/example 77 github-thread:1 --disposition <clarify|defer|reject> --why <text>",
+            out,
+        )
 
 
 if __name__ == "__main__":

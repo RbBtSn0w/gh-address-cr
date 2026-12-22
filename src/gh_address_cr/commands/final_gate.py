@@ -328,6 +328,7 @@ def handle_final_gate(repo: str | None, pr_number: str | None, passthrough: list
         return 5
 
     note_command_reason_code(result.reason_code)
+    _emit_final_gate_dispositions_telemetry(result.resolved_disposition_counts())
     telemetry_report: EfficiencyReportPayload | None
     summary_path, telemetry_report = write_native_final_gate_artifacts(
         parsed.repo, parsed.pr_number, parsed.audit_id, result
@@ -365,9 +366,35 @@ def build_stack_completion_summary_line(
     )["line"]
 
 
+def _emit_final_gate_dispositions_telemetry(disposition_counts: dict[str, int]) -> None:
+    """Emit bounded integer disposition counts on the current span (fail-open)."""
+    try:
+        from gh_address_cr.core import otel_semconv
+        from gh_address_cr.otel_tracing import add_current_span_event
+
+        add_current_span_event(
+            otel_semconv.GH_ADDRESS_CR_FINAL_GATE_DISPOSITIONS_EVENT,
+            {
+                otel_semconv.GH_ADDRESS_CR_DISPOSITION_FIX_COUNT: int(disposition_counts.get("fix", 0)),
+                otel_semconv.GH_ADDRESS_CR_DISPOSITION_CLARIFY_COUNT: int(disposition_counts.get("clarify", 0)),
+                otel_semconv.GH_ADDRESS_CR_DISPOSITION_DEFER_COUNT: int(disposition_counts.get("defer", 0)),
+                otel_semconv.GH_ADDRESS_CR_DISPOSITION_REJECT_COUNT: int(disposition_counts.get("reject", 0)),
+            },
+        )
+    except Exception:
+        return
+
+
+def _format_disposition_summary(disposition_counts: dict[str, int]) -> str:
+    return ", ".join(f"{key}={int(disposition_counts.get(key, 0))}" for key in core_gate.DISPOSITION_KEYS)
+
+
 def _stack_layer_projection(result: core_stack_gate.StackGateResult) -> core_gate.GateResult:
-    observed_counts = result.to_machine_summary().get("counts") or {}
+    summary = result.to_machine_summary()
+    observed_counts = summary.get("counts") or {}
+    observed_dispositions = summary.get("disposition_counts") or {}
     counts = {key: _safe_int(observed_counts.get(key), default=0) for key in core_gate.COUNT_KEYS}
+    dispositions = {key: _safe_int(observed_dispositions.get(key), default=0) for key in core_gate.DISPOSITION_KEYS}
     return core_gate.GateResult(
         repo=result.repo,
         pr_number=result.selected_pr_number,
@@ -375,6 +402,7 @@ def _stack_layer_projection(result: core_stack_gate.StackGateResult) -> core_gat
         failure_codes=[result.reason_code] if result.reason_code else [],
         check_requirement=result.check_requirement,
         stack_context=result.stack_context.to_dict(),
+        disposition_counts=dispositions,
     )
 
 
@@ -805,11 +833,15 @@ def build_completion_summary_model(
     lifecycle_artifact_summary = (
         str(lifecycle_report.get("report_artifact") or "N/A") if lifecycle_report else "N/A"
     )
+    dispositions = result.resolved_disposition_counts()
+    disposition_summary = _format_disposition_summary(dispositions)
+    has_dispositions = sum(dispositions.values()) > 0
     line = (
         f"[gh-address-cr: {status_str} | "
         f"threads: {unresolved_threads} | "
         f"reviews: {pending_reviews} | "
         f"checks: {checks_concise} | "
+        f"{f'dispositions: {disposition_summary} | ' if has_dispositions else ''}"
         f"telemetry: {coverage}/{confidence} ({total_events} events, {success_rate:.1f}%"
         f"{_coverage_line_suffix(coverage)}) | "
         f"sources: {source_summary} | "
@@ -821,6 +853,7 @@ def build_completion_summary_model(
     return {
         "markdown": _completion_markdown(line),
         "line": line,
+        "disposition_summary": disposition_summary,
         "coverage_note": coverage_note,
         "source_summary": source_summary,
         "duration_summary": duration_summary,
@@ -1228,10 +1261,12 @@ def emit_final_gate_result(
         if result.check_requirement:
             print("Verified: 0 Non-green PR Checks found")
         print(f"Session blocking items: {result.counts['blocking_items_count']}")
+        print(f"Dispositions: {_format_disposition_summary(result.resolved_disposition_counts())}")
     else:
         print("Final gate BLOCKED")
         print("\n== Gate Result ==")
         print(f"Gate FAILED: {final_gate_failure_message(result)}")
+        print(f"Dispositions: {_format_disposition_summary(result.resolved_disposition_counts())}")
         print(f"Next action: {result.to_machine_summary()['next_action']}")
     print()
     print("== Machine Gate Diagnostics ==")
@@ -1327,6 +1362,14 @@ def write_native_final_gate_artifacts(
         f"- check_requirement: {result.check_requirement or 'none'}",
     ]
     summary_lines.extend(f"- {key}: {result.counts[key]}" for key in core_gate.COUNT_KEYS)
+    dispositions = result.resolved_disposition_counts()
+    summary_lines.extend(
+        [
+            "",
+            "## Disposition Summary",
+            *[f"- {key}: {dispositions[key]}" for key in core_gate.DISPOSITION_KEYS],
+        ]
+    )
     telemetry_report = core_telemetry.build_efficiency_report(repo, pr_number)
     summary_lines.extend(
         [
@@ -1381,6 +1424,7 @@ def write_native_final_gate_artifacts(
         ),
         "details": {
             "counts": dict(result.counts),
+            "disposition_counts": result.resolved_disposition_counts(),
             "failure_codes": list(result.failure_codes),
             "check_requirement": result.check_requirement,
             "summary_file": str(summary_path),
