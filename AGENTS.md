@@ -70,6 +70,8 @@ Before claiming work is complete, run these local checks:
 - **Status Check**: Always run `git status` before starting work.
 - **Commit Format**: Use Conventional Commits (e.g., `feat:`, `fix:`, `docs:`, `refactor:`).
 - **History**: Propose a draft commit message. Do not stage/commit unless explicitly requested.
+- **PR Body Footer Hygiene**: When `PR Commit Semantics` is active, avoid inline `#<number>` tokens inside bullet lists (`@commitlint/lint` parses them as footer starts and fails `footer-leading-blank`); keep `Refs #N` / `Closes #N` in a trailing blank-line-separated paragraph.
+- **Stale Merge-Ref CI Recovery**: If `branch_validation.py` fails with `ValueError: tested commit is not the event base/head merge` after `main` advances, run `gh pr update-branch <pr>` rather than rerunning the stale workflow.
 
 ## Path Conventions
 
@@ -116,40 +118,7 @@ justification.
 
 ## Automated Agent PR Policy
 
-Third-party review bots open PRs against this repository. The rulings below are
-standing decisions. Check them before opening a performance or security PR: a
-re-proposal of a change a ruling already covers will be closed.
-
-### Standing rulings
-
-- **`cr_metrics.build_cr_summary` uses `dict.setdefault` intentionally.**
-  Rewriting it as `if key not in mapping: mapping[key] = []` pushes the function
-  past the ruff `C901` complexity cap (15) and forces a `# noqa: C901`
-  suppression. `src/` carries zero in-code lint suppressions and that is a
-  deliberate invariant. The input is a single PR's evidence ledger (tens to low
-  hundreds of rows), not a hot loop. Do not re-propose without profiling
-  evidence and a version that stays under the complexity cap.
-
-- **CLI argv sanitization is owned by `sanitize_cli_argv`.** It redacts every
-  token except the executable basename and the recognized command token, so
-  per-flag redaction logic (`--token secret` versus `--token=secret`) is
-  unnecessary in the telemetry-safety layer. `safe_command_args`, the
-  unreferenced per-flag redactor that drew eight such PRs (#233, #236, #237,
-  #238, #244, #245, #247, #249), was removed in #241 — there is no per-flag
-  redactor to patch, and adding one back is not a fix. Subprocess-side
-  telemetry is bounded for the same reason: see the Telemetry Privacy rule
-  above for exactly what `command_label` and `subprocess_operation` retain.
-
-- **No repository-wide reformatting.** Line width and formatting follow
-  `pyproject.toml`. A PR that re-wraps files unrelated to its stated change is
-  closed regardless of the change's merit.
-
-### Agent journal files
-
-Do not add `.jules/` or equivalent per-persona journal files to a PR branch.
-They are created fresh on every run and never land on the default branch, so
-they carry nothing forward and produce the same finding repeatedly. Durable
-agent guidance belongs in this file.
+Standing rulings for third-party bot PRs (e.g., `build_cr_summary`, `sanitize_cli_argv`, formatting, and agent journal files) live in `docs/automated-pr-policy.md`. Read it before opening or reviewing automated performance/security PRs.
 
 ## Completion Standard
 
@@ -168,30 +137,7 @@ A task is complete only when:
 
 ### I. Control Plane Owns Runtime State
 
-`gh-address-cr` is a PR-scoped control plane for AI coding agents. Runtime
-state, intake routing, GitHub side effects, reply evidence, session metrics,
-loop safety, and final gating MUST be owned by deterministic code. Each PR
-session MUST have exactly one deterministic, versioned persistence boundary
-designated as its authoritative runtime store. Markdown
-files and agent hints MAY describe how to use the system, but they MUST NOT be
-the authoritative implementation of state transitions or completion checks.
-Telemetry state, import ledgers, fingerprint ledgers, coverage calculations,
-efficiency report artifacts, and telemetry diagnostics MUST also be owned by
-the runtime.
-
-The currently designated store remains authoritative until a versioned
-migration atomically designates its replacement. Compatibility files, reports,
-materialized views, and other artifacts MUST be derived projections and MUST
-NOT accept authoritative writes. A persistence-authority migration MUST
-preserve recovery and replay, fail loudly on divergence, and MUST NOT permit
-dual-primary operation.
-
-Orchestration state, including leases and active worker queues, MAY be
-materialized for resume and delivery, but it remains subordinate to the
-authoritative runtime store. It MUST NOT independently own lease-conflict,
-expiry, status, or release policy, and the control plane MUST reconcile it from
-runtime truth before every major action. `runtime.sqlite3` is the current authoritative store; `session.json` and
-evidence/report files are derived compatibility projections.
+`gh-address-cr` is a PR-scoped control plane owned by deterministic code: runtime state, intake routing, GitHub side effects, reply evidence, session metrics, loop safety, final gating, and telemetry ledgers/coverage/diagnostics MUST NOT be delegated to Markdown files or agent hints. Each PR session MUST have exactly one versioned authoritative runtime store (`runtime.sqlite3` is the current authoritative store; `session.json` and evidence/report files are derived read-only projections). Migrations MUST atomically designate the replacement, preserve recovery/replay, fail loudly on divergence, and forbid dual-primary operation. Materialized orchestration state (leases, queues) stays subordinate to runtime truth and is reconciled before every major action.
 
 
 ### II. CLI Is The Stable Public Interface
@@ -222,20 +168,7 @@ session.
 
 ### IV. Packaged Skill Boundary Is Explicit
 
-This repository has two scopes: the source repository and the packaged skill
-payload under `skill/`. Do not blur them:
-- **Repository root**: Development, verification, CI, release metadata, and contributor guidance.
-- **`skill/`**: The installable and published skill folder.
-
-The **Deterministic Runtime** MUST be physically
-separated from the packaged skill adapter. The skill adapter MUST remain a **Thin
-Layer** that acts as a router and a **Behavioral Policy Layer**. It MUST explain
-how to use the runtime safely but MUST NOT contain authoritative business logic,
-state-machine transitions, or direct implementation of side effects.
-
-Path language MUST match the active scope. Repo-root docs and commands use
-paths such as `src/gh_address_cr/cli.py`; skill-owned docs use
-paths such as `references/...` and `agents/openai.yaml`.
+Keep the repository root and packaged `skill/` payload separated (see `## Repository Model` and `## Path Conventions`). The **Deterministic Runtime** stays physically separated from the packaged skill adapter. The skill adapter is a **Thin Layer** (router and **Behavioral Policy Layer**) explaining safe runtime usage without authoritative business logic, state-machine transitions, or direct side effects.
 
 
 ### V. Testable Contracts
@@ -276,87 +209,20 @@ producer's internal implementation.
 
 ### VIII. Telemetry Is Attributed Observed Evidence
 
-Workflow telemetry is observed evidence about agent efficiency and workflow
-coverage. It MUST NOT resolve review items, mutate findings, or replace the
-reply/resolve/final-gate evidence required by Principle III. Runtime telemetry
-and imported external agent telemetry MUST preserve source attribution and MUST
-produce an explicit coverage label: `complete`, `partial`, `runtime-only`, or
-`unavailable`.
+Workflow telemetry is observed evidence only: it MUST NOT resolve review items, mutate findings, or replace Principle III evidence. Preserve source attribution and emit explicit coverage labels (`complete`, `partial`, `runtime-only`, or `unavailable`). Keep OpenTelemetry tracing attached to live business functionality (not empty-shell wrappers).
 
-OpenTelemetry tracing of the surviving live workflow is part of the protected
-baseline. It MUST remain attached to real business functionality and MUST NOT
-survive only as an empty-shell wrapper around removed subsystems.
+External telemetry ingestion MUST use a vendor-neutral event contract that normalizes events, computes deterministic `event_fingerprint` values, deduplicates overlaps, and reports accepted/duplicate/rejected/diagnostic outcomes without inflating metrics. Telemetry artifacts MUST be public-safe (sanitize/reject tokens, credentials, raw prompts, usernames, machine IDs, and unnecessary absolute paths). Telemetry-specific commands fail loudly on malformed/unsafe/ambiguous input; core review-resolution flows (`review`, `address`, publish, reply, resolve, `final-gate`) remain fail-open and surface degraded coverage labels.
 
-When a feature or command handles external telemetry ingestion or other
-telemetry-specific blast radius, it MUST use a documented, vendor-neutral event
-contract. For that blast-radius class, the runtime MUST normalize accepted
-events, compute deterministic `event_fingerprint` values after canonicalization,
-deduplicate duplicate or overlapping imports by fingerprint or documented
-correlation rules, and report accepted, duplicate, rejected, and diagnostic
-outcomes without inflating durations, counts, retries, slowest-operation
-rankings, or error rates.
-
-Telemetry artifacts MUST be public-safe. Imports MUST reject or sanitize tokens,
-credentials, raw prompts, usernames, private machine identifiers, and unnecessary
-absolute local paths before storage or reporting. Telemetry-specific commands
-MUST fail loudly for malformed, unsafe, unsupported, or ambiguous telemetry.
-Core review-resolution flows (`review`, `address`, publish, reply, resolve, and
-`final-gate`) MUST remain fail-open for missing or damaged telemetry and surface
-`runtime-only`, `partial`, or `unavailable` coverage instead of blocking review
-completion.
-
-Workflow telemetry MUST follow a layered model by default: (1) exactly one root
-invocation span per short-lived CLI execution serves as the product-timeline
-anchor; (2) a workflow step is promoted to a child span ONLY when it owns
-independent duration AND at least one of independent count, independent error
-boundary, or externally visible product/operational value (the first approved
-child-span candidates are `gh_address_cr.adapter` and
-`gh_address_cr.command_session.operation`); (3) checkpoint-style phase markers
-such as `preflight`, `session`, `ingest`, `gate`, and summary markers remain
-span events. Cross-invocation sessions MUST stay correlation-first and MUST NOT
-invent synthetic parent-child span links across process boundaries.
-
-This layered model is the DEFAULT governance rule, not an exception-free hard
-rule. A deviation — promoting a checkpoint to a span, demoting an approved child
-span, or introducing new child spans — is permitted only when it carries
-explicit rationale, verification evidence, and reviewer-visible approval criteria
-recorded with the change.
+Layered span model (default): (1) one root invocation span per CLI run; (2) promote a step to a child span ONLY if it owns independent duration AND independent count, error boundary, or operational value (approved candidates: `gh_address_cr.adapter`, `gh_address_cr.command_session.operation`); (3) checkpoints (`preflight`, `session`, `ingest`, `gate`, summaries) stay span events. Cross-invocation sessions stay correlation-first (no synthetic cross-process parent-child links). Deviations require explicit rationale, verification evidence, and reviewer-visible approval criteria.
 
 
 ### IX. First-Principles Runtime Kernel
 
-Review resolution surfaces that introduce new runtime-state blast radius MUST be
-modeled as a first-principles runtime kernel. For that blast-radius class,
-external facts such as GitHub review threads, pending reviews, check state,
-normalized findings, agent submissions, lease changes, telemetry observations,
-and artifact writes MUST enter the system as typed events or documented inputs.
-Current state MUST be derived by projections. Policy decisions MUST be
-expressed as explicit policy tables, status-to-action maps, or deterministic
-functions over projections, not scattered status conditionals. Side effects
-MUST be planned as command or outbox entries and MUST become completion
-evidence only after execution results are recorded.
+Review surfaces introducing new runtime-state blast radius MUST follow a first-principles kernel: external facts enter as typed events/inputs, current state derives via projections, policies are explicit tables/status-to-action maps/deterministic functions, and side effects execute as command/outbox entries recorded before becoming completion evidence.
 
-Artifacts are evidence and reporting outputs. They MUST NOT become authoritative
-truth unless the feature explicitly models them as a versioned event source with
-contract tests. Telemetry and reporting MUST avoid self-referential completion
-semantics; when exact measurement would require observing the reporting write
-itself, the contract MUST define the excluded reporting boundary or use a
-non-self-referential artifact.
+Artifacts are evidence/reporting outputs, not authoritative truth unless modeled as a versioned event source with contract tests. Avoid self-referential completion semantics in telemetry/reporting by defining the excluded reporting boundary or using a non-self-referential artifact. `final-gate` remains a protected kernel surface following fact -> projection -> policy reasoning.
 
-`final-gate` remains a protected kernel surface and MUST continue to follow
-fact -> projection -> policy reasoning even when the broader review-state
-machine is simplified.
-
-Any feature whose blast radius touches runtime state, telemetry, final-gate
-behavior, leases, artifacts, GitHub IO, session persistence, or the structured
-agent protocol in a way that expands state space or public architecture MUST
-complete Architecture Preflight before implementation. The preflight MUST name
-the state owner, event inputs, projection shape, policy/action map,
-side-effect/outbox boundary, recovery and replay model, artifact truth
-boundary, and executable contract tests. If repeated review or implementation
-feedback in the same design axis requires adding edge branches without reducing
-the state space, implementation MUST stop and create or update an architecture
-spec instead of continuing to patch conditionals.
+Features crossing the blast-radius triggers above MUST complete the checklist in `### Architecture Preflight Gate` before implementation; stop expanding conditionals and update an architecture spec if feedback keeps adding edge branches on the same axis.
 
 
 ### X. Minimal Viable Baseline and Complexity Budget
@@ -376,34 +242,13 @@ that it reduces long-term state space.
 
 ## Runtime Architecture
 
-The intended architecture is:
+- **Runtime kernel** (when blast radius requires): typed facts/events, projections, policy engine, Status-to-Action Map, command planner, outbox executor, execution evidence, and replay/contract tests.
+- **Core engine**: deterministic state machine, GitHub IO, findings normalization, session persistence, loop safety, final gate, audit artifacts, and baseline telemetry (leases and telemetry import ledgers remain optional layers).
+- **CLI & Agent protocol**: stable public interface with structured `ActionRequest`/`ActionResponse` schemas (`fix`, `clarify`, `defer`, `reject`).
+- **Skill**: thin Behavioral Policy Layer routing agent calls to CLI statuses.
+- **External producers & telemetry**: replaceable normalized findings sources and observed telemetry feeds (never review-resolution decisions).
 
-- Runtime kernel when blast radius requires it: typed external facts, event log
-  or documented event inputs, projections, policy engine, Status-to-Action Map,
-  command planner, outbox executor, execution evidence, and replay/contract
-  tests.
-- Core engine: deterministic state machine, GitHub IO, findings normalization,
-  session persistence, loop safety, final gate, audit artifacts, and the
-  minimum telemetry/reporting required by the protected baseline. Multi-agent
-  lease management and advanced telemetry import ledgers remain optional layers
-  unless blast radius requires them.
-- CLI: stable public interface for agents, humans, CI, and future automation.
-- Agent protocol: structured `ActionRequest` and `ActionResponse` schemas
-  for `fix`, `clarify`, `defer`, and `reject` workflows.
-- Skill: thin usage adapter (Behavioral Policy Layer) that tells an AI agent
-  when to invoke the CLI and how to react to machine-readable statuses (Status-to-Action Map).
-- External producers: replaceable review sources that emit normalized findings
-  JSON or fixed `finding` blocks.
-- External telemetry sources: replaceable agent-host or generic event feeds that
-  emit observed workflow telemetry, never review-resolution decisions.
-
-The CLI control plane is authoritative. Agent reasoning MAY decide how to fix,
-clarify, defer, or reject a specific item, but the CLI MUST own session
-transitions, GitHub writes, reply/resolve ordering, and final-gate evaluation.
-Telemetry evidence MAY enrich final-gate and audit artifacts, but it MUST NOT
-change review item state or completion truth.
-
-The runtime flow MUST remain conceptually traceable as:
+The CLI control plane owns session transitions, GitHub writes, reply/resolve ordering, and final-gate evaluation. Telemetry enriches reports but never alters item state or completion truth.
 
 ```text
 external facts -> events -> projections -> policy -> command plan/outbox
