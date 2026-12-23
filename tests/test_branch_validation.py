@@ -69,20 +69,17 @@ class BranchValidationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validation.event_identity()
 
-    def test_ci_binds_each_source_before_testing_and_requires_all_successes(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        lint = workflow.split("  lint-and-test:\n", 1)[1].split("  otel-minimum-versions:\n", 1)[0]
-        floor = workflow.split("  otel-minimum-versions:\n", 1)[1].split("  record-pr-validation-context:\n", 1)[0]
-        for block, test_step in ((lint, "Unit tests (with coverage)"),
-                                 (floor, "Unit tests at the minimum versions")):
-            self.assertLess(block.index("Capture tested PR revision"), block.index(test_step))
-            self.assertGreater(block.index("Upload tested PR revision"), block.index(test_step))
-            self.assertIn("fetch-depth: 2", block)
-            self.assertIn("persist-credentials: false", block)
-            self.assertNotIn("secrets.", block)
-        aggregate = workflow.split("  record-pr-validation-context:\n", 1)[1].split("  pr-dev-preview:\n", 1)[0]
-        self.assertIn("needs: [validate-base, lint-and-test, otel-minimum-versions]", aggregate)
-        self.assertIn("if: github.event_name == 'pull_request'", aggregate)
-        self.assertNotIn("always()", aggregate)
-        self.assertNotIn("secrets.", aggregate)
-        self.assertIn("name: branch-validation-${{ github.run_id }}-${{ github.run_attempt }}", aggregate)
+    def test_ci_retires_branch_validation_context_and_source_artifacts(self):
+        import yaml
+
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        self.assertNotIn("record-pr-validation-context:", text)
+        self.assertNotIn("branch-validation-source-", text)
+        self.assertNotIn("scripts.release.branch_validation", text)
+        workflow = yaml.safe_load(text)
+        self.assertNotIn("record-pr-validation-context", workflow["jobs"])
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps", []):
+                with_cfg = step.get("with") or {}
+                self.assertNotIn("branch-validation", str(with_cfg.get("name", "")), job_name)
+                self.assertNotIn("branch-validation", str(with_cfg.get("path", "")), job_name)
