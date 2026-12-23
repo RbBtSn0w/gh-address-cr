@@ -22,6 +22,7 @@ PUBLIC_COMMAND_NAMES: tuple[str, ...] = (
     "review-to-findings",
     "submit-feedback",
     "submit-action",
+    "update",
     "version",
 )
 PUBLIC_COMMANDS: frozenset[str] = frozenset(PUBLIC_COMMAND_NAMES)

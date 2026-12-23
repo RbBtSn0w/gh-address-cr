@@ -474,6 +474,7 @@ class SkillDocumentationContractTest(unittest.TestCase):
             "review-to-findings --input <finding-blocks.md|->",
             "submit-feedback",
             "submit-action <action-request.json>",
+            "update [--check]",
             "version / --version",
             "--machine",
             "--human",
