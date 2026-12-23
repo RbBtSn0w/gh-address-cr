@@ -188,10 +188,13 @@ separately with `pipx`.
 Automated publication runs through `.github/workflows/antigravity-marketplace.yml`,
 invoked by `.github/workflows/release.yml` via `workflow_call` after the stable
 tag is created (or manually via `workflow_dispatch` with a required stable
-`vX.Y.Z` tag). It is gated by `vars.RELEASE_ENABLED == 'true'`, verifies that
-the checked-out commit is tagged with `vX.Y.Z`, stamps package metadata with
-`scripts/set_package_version.py`, installs the project before running tests,
-and publishes idempotently to the `antigravity-marketplace` branch using
+`vX.Y.Z` tag). It is gated by `vars.RELEASE_ENABLED == 'true'`, runs the
+builder and publisher from the trusted `github.workflow_sha` checkout while
+reading `skill/`, `assets/plugin/`, and `LICENSE` from the selected stable tag
+checked out under `source/` (so earlier stable tags such as `v3.25.0` can also
+be backfilled), verifies that the source commit is tagged with `vX.Y.Z`, passes
+`--version` explicitly to `scripts/build_antigravity_plugin.py`, and publishes
+idempotently to the `antigravity-marketplace` branch using
 `scripts/release/antigravity_plugin_release.py --expected-version` without
 force-pushing. After pushing, it reads back the remote branch to verify exact
 file contents.
