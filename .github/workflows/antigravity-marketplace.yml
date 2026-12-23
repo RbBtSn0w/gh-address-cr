@@ -33,10 +33,17 @@ jobs:
       group: antigravity-marketplace-publication
       cancel-in-progress: false
     steps:
-      - name: Checkout selected stable release ref
+      - name: Checkout trusted workflow tooling
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.source_sha || inputs.ref }}
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Checkout selected stable release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || format('refs/tags/{0}', inputs.ref) }}
+          path: source
           fetch-depth: 0
           persist-credentials: false
 
@@ -48,12 +55,10 @@ jobs:
           INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_SOURCE_SHA" ]; then
-            HEAD_SHA="$(git rev-parse HEAD)"
-            if [ "$HEAD_SHA" != "$INPUT_SOURCE_SHA" ]; then
-              echo "Checked-out HEAD ($HEAD_SHA) does not match expected source_sha ($INPUT_SOURCE_SHA)" >&2
-              exit 1
-            fi
+          SOURCE_HEAD="$(git -C source rev-parse HEAD)"
+          if [ -n "$INPUT_SOURCE_SHA" ] && [ "$SOURCE_HEAD" != "$INPUT_SOURCE_SHA" ]; then
+            echo "Checked-out source HEAD ($SOURCE_HEAD) does not match expected source_sha ($INPUT_SOURCE_SHA)" >&2
+            exit 1
           fi
           if [ -n "$INPUT_VERSION" ]; then
             if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -70,8 +75,8 @@ jobs:
             SOURCE_TAG="$INPUT_REF"
             VERSION="${BASH_REMATCH[1]}"
           fi
-          if ! git tag --points-at HEAD | grep -Fxq "$SOURCE_TAG"; then
-            echo "Selected commit ($(git rev-parse HEAD)) is not tagged with $SOURCE_TAG" >&2
+          if ! git -C source tag --points-at HEAD | grep -Fxq "$SOURCE_TAG"; then
+            echo "Selected source commit ($SOURCE_HEAD) is not tagged with $SOURCE_TAG" >&2
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -85,14 +90,18 @@ jobs:
       - name: Install project and build dependencies
         run: python -m pip install -e . 'PyYAML>=6' 'packaging>=24'
 
-      - name: Stamp release version, build, and test Antigravity plugin payload
+      - name: Test tooling and build Antigravity plugin payload from selected tag
         env:
           PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          python scripts/set_package_version.py --version "$PACKAGE_VERSION"
-          python -m scripts.build_antigravity_plugin --output "$RUNNER_TEMP/antigravity-plugin/gh-address-cr"
           python -m unittest tests.test_antigravity_plugin_packaging tests.test_antigravity_plugin_release
+          python -m scripts.build_antigravity_plugin \
+            --source-root source/skill \
+            --assets-root source/assets/plugin \
+            --license source/LICENSE \
+            --version "$PACKAGE_VERSION" \
+            --output "$RUNNER_TEMP/antigravity-plugin/gh-address-cr"
 
       - name: Publish antigravity-marketplace branch and read back
         env:

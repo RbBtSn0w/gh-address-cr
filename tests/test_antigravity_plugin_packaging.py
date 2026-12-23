@@ -96,6 +96,131 @@ class AntigravityPluginPackagingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             builder.validate_manifest_structure(bad_manifest, _pyproject_version())
 
+    def test_cli_supports_external_source_and_version_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            skill_dir = root / "skill"
+            skill_dir.mkdir()
+            skill_md = "---\nname: gh-address-cr\ndescription: Synthetic skill.\n---\n# Synthetic\n"
+            (skill_dir / "SKILL.md").write_text(skill_md, encoding="utf-8")
+            assets_dir = root / "assets"
+            assets_dir.mkdir()
+            (assets_dir / "logo.png").write_bytes((ROOT / "assets" / "plugin" / "logo.png").read_bytes())
+            license_path = root / "LICENSE"
+            license_path.write_text("MIT License (fixture)\n", encoding="utf-8")
+            output_dir = root / "out" / "gh-address-cr"
+            archive_path = root / "out" / "gh-address-cr.zip"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.build_antigravity_plugin",
+                    "--source-root",
+                    str(skill_dir),
+                    "--assets-root",
+                    str(assets_dir),
+                    "--license",
+                    str(license_path),
+                    "--version",
+                    "9.8.7",
+                    "--output",
+                    str(output_dir),
+                    "--archive",
+                    str(archive_path),
+                ],
+                text=True,
+                capture_output=True,
+                cwd=ROOT,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads((output_dir / "plugin.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["version"], "9.8.7")
+            self.assertEqual((output_dir / "skills" / "gh-address-cr" / "SKILL.md").read_text(encoding="utf-8"), skill_md)
+            self.assertEqual((output_dir / "LICENSE").read_text(encoding="utf-8"), "MIT License (fixture)\n")
+            self.assertTrue(archive_path.is_file())
+            with zipfile.ZipFile(archive_path) as archive:
+                archived_manifest = json.loads(archive.read("gh-address-cr/plugin.json").decode("utf-8"))
+                self.assertEqual(archived_manifest["version"], "9.8.7")
+                self.assertEqual(archive.read("gh-address-cr/LICENSE").decode("utf-8"), "MIT License (fixture)\n")
+
+            for bad_version in ("v9.8.7", "9.8.7\n"):
+                invalid = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "scripts.build_antigravity_plugin",
+                        "--version",
+                        bad_version,
+                        "--check",
+                    ],
+                    text=True,
+                    capture_output=True,
+                    cwd=ROOT,
+                )
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn("X.Y.Z", invalid.stderr)
+
+            # Output overlapping external source directory must fail without deleting inputs.
+            overlap_output = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.build_antigravity_plugin",
+                    "--source-root",
+                    str(skill_dir),
+                    "--assets-root",
+                    str(assets_dir),
+                    "--license",
+                    str(license_path),
+                    "--version",
+                    "9.8.7",
+                    "--output",
+                    str(root),
+                ],
+                text=True,
+                capture_output=True,
+                cwd=ROOT,
+            )
+            self.assertNotEqual(overlap_output.returncode, 0)
+            self.assertTrue((skill_dir / "SKILL.md").is_file())
+
+            # Archive overwriting an external input file must fail without modifying it.
+            overlap_archive = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.build_antigravity_plugin",
+                    "--source-root",
+                    str(skill_dir),
+                    "--assets-root",
+                    str(assets_dir),
+                    "--license",
+                    str(license_path),
+                    "--version",
+                    "9.8.7",
+                    "--output",
+                    str(root / "safe-out"),
+                    "--archive",
+                    str(license_path),
+                ],
+                text=True,
+                capture_output=True,
+                cwd=ROOT,
+            )
+            self.assertNotEqual(overlap_archive.returncode, 0)
+            self.assertEqual(license_path.read_text(encoding="utf-8"), "MIT License (fixture)\n")
+
+    def test_build_payload_preserves_prerelease_project_version_without_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pyproject = root / "pyproject.toml"
+            pyproject.write_text('[project]\nname = "gh-address-cr"\nversion = "1.2.3rc1"\n', encoding="utf-8")
+            payload = root / "gh-address-cr"
+            builder.build_payload(payload, pyproject_path=pyproject)
+            manifest = json.loads((payload / "plugin.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["version"], "1.2.3rc1")
+
 
 if __name__ == "__main__":
     unittest.main()
