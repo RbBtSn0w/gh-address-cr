@@ -5,6 +5,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -64,7 +66,13 @@ class ActionsConsolidationTests(unittest.TestCase):
         comment = preview.split("  pr-preview-comment:\n", 1)[1].split("  pr-preview-cleanup:\n", 1)[0]
         self.assertIn("head.repo.full_name == github.repository", comment)
         self.assertNotIn("actions/checkout", comment)
+        preview_data = yaml.safe_load(preview)
+        cleanup_job = preview_data["jobs"]["pr-preview-cleanup"]
+        self.assertEqual(
+            cleanup_job["if"],
+            "github.event_name == 'pull_request' && github.event.action == 'closed' "
+            "&& github.event.pull_request.base.ref == 'main' "
+            "&& github.event.pull_request.head.repo.full_name == github.repository",
+        )
         cleanup = preview.split("  pr-preview-cleanup:\n", 1)[1]
-        self.assertIn("github.event.action == 'closed'", cleanup)
-        self.assertIn("head.repo.full_name == github.repository", cleanup)
         self.assertNotIn("actions/checkout", cleanup)

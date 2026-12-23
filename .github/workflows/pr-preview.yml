@@ -294,12 +294,30 @@ jobs:
               }
             }
             const cutoff = Date.now() - 14 * 86400 * 1000;
+            const prOpenCache = new Map();
             for (const asset of assets) {
               const assetMatch = wheelPattern.exec(asset.name);
               if (!assetMatch || asset.name === receipt.file) continue;
-              const samePr = assetMatch[1] === PR_NUMBER;
+              const assetPr = assetMatch[1];
+              const samePr = assetPr === PR_NUMBER;
               const expired = Date.parse(asset.created_at) < cutoff;
               if (!samePr && !expired) continue;
+              if (!samePr) {
+                let isOpen = prOpenCache.get(assetPr);
+                if (isOpen === undefined) {
+                  try {
+                    const { data: otherPr } = await github.rest.pulls.get({
+                      owner, repo, pull_number: Number(assetPr),
+                    });
+                    isOpen = otherPr.state === 'open';
+                  } catch (prError) {
+                    if (prError.status !== 404) throw prError;
+                    isOpen = false;
+                  }
+                  prOpenCache.set(assetPr, isOpen);
+                }
+                if (isOpen) continue;
+              }
               try {
                 await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: asset.id });
               } catch (deleteError) {
@@ -353,6 +371,11 @@ jobs:
             const marker = '<!-- pr-installable-preview -->';
             const tag = 'pr-preview';
             const wheelPattern = /^gh_address_cr-(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+a([1-9][0-9]*)\.dev[0-9]+-py3-none-any\.whl$/;
+            const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+            if (livePr.state === 'open') {
+              core.notice('PR is currently open; skipping stale cleanup.');
+              return;
+            }
             let release;
             try {
               ({ data: release } = await github.rest.repos.getReleaseByTag({ owner, repo, tag }));
@@ -379,7 +402,8 @@ jobs:
             const existing = comments.find(comment =>
               comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker + '\n'));
             if (!existing) return;
-            const status = context.payload.pull_request.merged ? 'merged' : 'closed';
+            const merged = livePr.merged ?? context.payload.pull_request.merged;
+            const status = merged ? 'merged' : 'closed';
             const body = [
               marker,
               '## PR Preview · Retired',

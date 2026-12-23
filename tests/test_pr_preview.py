@@ -127,6 +127,8 @@ class PreviewWheelTests(unittest.TestCase):
             self.assertIn(f'pipx run --spec "{RELEASE_URL}" gh-address-cr --version', rel_panel)
             self.assertIn(f'"{RELEASE_URL}#sha256={receipt["sha256"]}"', rel_panel)
             self.assertNotIn("#sha256=", rel_panel.split("uvx --python 3.12 --from", 1)[1].splitlines()[0])
+            self.assertIn("if command -v uvx >/dev/null 2>&1; then", rel_panel)
+            self.assertIn('"$preview_dir/venv/bin/python" -m pip install', rel_panel)
             self.assertNotIn("Skill changes included", rel_panel)
             self.assertNotIn("<!-- pr-skill-note -->", rel_panel)
 
@@ -287,8 +289,9 @@ const pr = {
 const legacyTarball = { id: 1, name: 'gh-address-cr-pr385-aaaa-1-1.tar.gz', created_at: expired, browser_download_url: 'https://example/tar' };
 const oldSamePr = { id: 2, name: 'gh_address_cr-3.22.0a421.dev601-py3-none-any.whl', created_at: fresh, browser_download_url: 'https://example/old' };
 const expiredOtherPr = { id: 3, name: 'gh_address_cr-3.22.0a999.dev501-py3-none-any.whl', created_at: expired, browser_download_url: 'https://example/exp' };
+const expiredOpenOtherPr = { id: 5, name: 'gh_address_cr-3.22.0a777.dev501-py3-none-any.whl', created_at: expired, browser_download_url: 'https://example/exp-open' };
 const freshOtherPr = { id: 4, name: 'gh_address_cr-3.22.0a888.dev801-py3-none-any.whl', created_at: fresh, browser_download_url: 'https://example/fresh' };
-let assets = [legacyTarball, oldSamePr, expiredOtherPr, freshOtherPr];
+let assets = [legacyTarball, oldSamePr, expiredOtherPr, expiredOpenOtherPr, freshOtherPr];
 let deleted = [];
 let uploaded = [];
 let createdComments = [];
@@ -325,7 +328,11 @@ const github = {
       },
     },
     pulls: {
-      get: async () => ({ data: pr }),
+      get: async ({ pull_number }) => {
+        if (pull_number === 999) return { data: { number: 999, state: 'closed' } };
+        if (pull_number === 777) return { data: { number: 777, state: 'open' } };
+        return { data: pr };
+      },
       listFiles: async () => changedFiles,
     },
     issues: {
@@ -412,11 +419,13 @@ const execute = () => runScript(
         harness = r"""
 const assert = require('node:assert/strict');
 const source = require('node:fs').readFileSync(0, 'utf8');
-const runScript = new Function('github', 'context',
+const runScript = new Function('github', 'context', 'core',
   'return (async () => {' + source + '\n})();');
 let releaseMissing = false;
+let livePr = { number: 421, state: 'closed', merged: true };
 let deleted = [];
 let updated = [];
+let notices = [];
 const assets = [
   { id: 1, name: 'gh-address-cr-pr421-aaaa-1-1.tar.gz' },
   { id: 2, name: 'gh_address_cr-3.22.0a421.dev701-py3-none-any.whl' },
@@ -427,6 +436,9 @@ const comments = [
 ];
 const github = {
   rest: {
+    pulls: {
+      get: async () => ({ data: livePr }),
+    },
     repos: {
       getReleaseByTag: async () => {
         if (releaseMissing) { const e = new Error('not found'); e.status = 404; throw e; }
@@ -442,8 +454,17 @@ const github = {
   },
   paginate: (fn, args) => fn(args),
 };
+const core = { notice: message => { notices.push(message); } };
 (async () => {
-  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: true } } });
+  // Reopened PR skips stale cleanup completely.
+  livePr = { number: 421, state: 'open', merged: false };
+  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: false } } }, core);
+  assert.deepEqual(deleted, []);
+  assert.deepEqual(updated, []);
+  assert.equal(notices.length, 1);
+
+  livePr = { number: 421, state: 'closed', merged: true };
+  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: true } } }, core);
   assert.deepEqual(deleted, [2]);
   assert.equal(updated.length, 1);
   assert.match(updated[0], /PR Preview · Retired/);
@@ -454,7 +475,8 @@ const github = {
   deleted = [];
   updated = [];
   releaseMissing = true;
-  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: false } } });
+  livePr = { number: 421, state: 'closed', merged: false };
+  await runScript(github, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: { pull_request: { number: 421, merged: false } } }, core);
   assert.deepEqual(deleted, []);
   assert.equal(updated.length, 1);
   assert.match(updated[0], /was closed/);

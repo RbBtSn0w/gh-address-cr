@@ -163,6 +163,16 @@ def _checksum_pipe(digest: str, path_expr: str) -> str:
     )
 
 
+def _run_verified_wheel_cmd(wheel: str) -> str:
+    return f"""if command -v uvx >/dev/null 2>&1; then
+    uvx --python 3.12 --from "$preview_dir/{wheel}" gh-address-cr --version
+  else
+    python3 -m venv "$preview_dir/venv" &&
+    "$preview_dir/venv/bin/python" -m pip install "$preview_dir/{wheel}" &&
+    "$preview_dir/venv/bin/gh-address-cr" --version
+  fi"""
+
+
 def _release_card(
     meta: str,
     version: str,
@@ -229,7 +239,7 @@ pipx run --spec "{download_url}" gh-address-cr --version
   gh api repos/{repository}/actions/artifacts/{artifact}/zip > "$preview_dir/preview.zip" &&
   unzip -q "$preview_dir/preview.zip" -d "$preview_dir" &&
   {verify_cmd} &&
-  uvx --python 3.12 --from "$preview_dir/{wheel}" gh-address-cr --version
+  {_run_verified_wheel_cmd(wheel)}
 )
 ```
 
@@ -282,13 +292,7 @@ def card(
   gh api repos/{repository}/actions/artifacts/{artifact}/zip > "$preview_dir/preview.zip" &&
   unzip -q "$preview_dir/preview.zip" -d "$preview_dir" &&
   {verify_cmd} &&
-  if command -v uvx >/dev/null 2>&1; then
-    uvx --python 3.12 --from "$preview_dir/{wheel}" gh-address-cr --version
-  else
-    python3 -m venv "$preview_dir/venv" &&
-    "$preview_dir/venv/bin/python" -m pip install "$preview_dir/{wheel}" &&
-    "$preview_dir/venv/bin/gh-address-cr" --version
-  fi
+  {_run_verified_wheel_cmd(wheel)}
 )
 ```
 
