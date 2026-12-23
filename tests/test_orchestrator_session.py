@@ -1,4 +1,5 @@
 import unittest
+import unittest.mock
 
 from gh_address_cr.orchestrator.worker import WorkerPacketValidationError, build_worker_packet, validate_action_response
 

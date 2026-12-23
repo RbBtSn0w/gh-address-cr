@@ -15,8 +15,10 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: read
+      pull-requests: read
     outputs:
       run-id: ${{ steps.ci.outputs.run-id }}
+      preview-needed: ${{ steps.ci.outputs.preview-needed }}
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         id: ci
@@ -24,6 +26,23 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const { head, number } = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: number, per_page: 100,
+            });
+            const isDocsOrWebsiteOnly = filename =>
+              /^(docs\/|website\/|\.vscode\/|\.github\/ISSUE_TEMPLATE\/|\.github\/PULL_REQUEST_TEMPLATE\/)/.test(filename) ||
+              /^[^/]+\.md$/.test(filename) ||
+              filename === 'LICENSE';
+            const listingComplete = files.length < 3000 &&
+              (typeof context.payload.pull_request.changed_files !== 'number' ||
+               files.length >= context.payload.pull_request.changed_files);
+            if (files.length > 0 && listingComplete && files.every(f =>
+              isDocsOrWebsiteOnly(f.filename) && (!f.previous_filename || isDocsOrWebsiteOnly(f.previous_filename))
+            )) {
+              core.notice('Docs/website-only PR; skipping Python CI wait and preview wheel build.');
+              core.setOutput('preview-needed', 'false');
+              return;
+            }
             const actions = github.rest.actions;
             const { data: preview } = await actions.getWorkflowRun({
               owner, repo, run_id: context.runId,
@@ -45,6 +64,7 @@ jobs:
               );
               if (run?.status === 'completed') {
                 if (run.conclusion !== 'success') throw new Error('Python CI failed for this PR head');
+                core.setOutput('preview-needed', 'true');
                 core.setOutput('run-id', run.id);
                 return;
               }
@@ -55,7 +75,7 @@ jobs:
   pr-preview:
     name: PR preview package
     needs: verify-ci
-    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.base.ref == 'main' && needs.verify-ci.outputs.preview-needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
