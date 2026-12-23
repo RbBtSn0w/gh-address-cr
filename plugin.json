@@ -1,0 +1,18 @@
+{
+  "name": "gh-address-cr",
+  "displayName": "GH Address CR",
+  "version": "3.25.0",
+  "description": "Deterministic PR review-resolution control plane for AI coding agents.",
+  "author": {
+    "name": "rbbtsn0w",
+    "url": "https://github.com/RbBtSn0w"
+  },
+  "homepage": "https://github.com/RbBtSn0w/gh-address-cr",
+  "repository": "https://github.com/RbBtSn0w/gh-address-cr",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Use GH Address CR to handle this PR review.",
+    "Run final-gate proof for this pull request.",
+    "Resolve stale PR review threads safely."
+  ]
+}
