@@ -1,0 +1,62 @@
+name: Publish Antigravity Marketplace
+run-name: Publish Antigravity marketplace / ${{ inputs.ref || github.ref_name }}
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Optional Git ref or stable tag (vX.Y.Z) to publish; defaults to the triggering ref"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-antigravity-marketplace:
+    name: Publish Antigravity Marketplace
+    if: vars.RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: antigravity-marketplace-publication
+      cancel-in-progress: false
+    steps:
+      - name: Checkout source ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build dependencies
+        run: python -m pip install 'PyYAML>=6' 'packaging>=24'
+
+      - name: Build and test Antigravity plugin payload
+        run: |
+          python -m scripts.build_antigravity_plugin --output "$RUNNER_TEMP/antigravity-plugin/gh-address-cr"
+          python -m unittest tests.test_antigravity_plugin_packaging tests.test_antigravity_plugin_release
+
+      - name: Publish antigravity-marketplace branch and read back
+        env:
+          SOURCE_REF: ${{ inputs.ref || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASIC_AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${BASIC_AUTH}"
+          python -m scripts.release.antigravity_plugin_release publish \
+            --payload "$RUNNER_TEMP/antigravity-plugin/gh-address-cr" \
+            --branch antigravity-marketplace \
+            --source-ref "$SOURCE_REF"
