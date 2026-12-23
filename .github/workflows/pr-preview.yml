@@ -2,7 +2,7 @@ name: PR wheel preview
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, closed]
     branches: [main]
 
 permissions: {}
@@ -10,6 +10,7 @@ permissions: {}
 jobs:
   verify-ci:
     name: Require successful Python CI for the PR head
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -54,7 +55,7 @@ jobs:
   pr-preview:
     name: PR preview package
     needs: verify-ci
-    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -72,6 +73,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: preview-source
+          fetch-tags: true
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -99,6 +101,7 @@ jobs:
           version="$(python "$helper" version "$preview")"
           python "$tools/scripts/set_package_version.py" --version "$version" \
             --pyproject pyproject.toml --init-file src/gh_address_cr/__init__.py
+          python "$helper" add-dev-entrypoint "$preview" --pyproject pyproject.toml
           python -m build --wheel --outdir "$preview"
           python "$helper" seal "$preview" --version "$version"
           wheel="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["file"])' "$preview/receipt.json")"
@@ -112,12 +115,15 @@ jobs:
             python -m venv venv
             venv/bin/python -m pip install "$preview/$wheel"
             test "$(venv/bin/gh-address-cr --version)" = "gh-address-cr $version"
+            test "$(venv/bin/gh-address-cr-dev --version)" = "gh-address-cr $version"
             venv/bin/gh-address-cr --help
             GH_ADDRESS_CR_TEST_RUNTIME=installed venv/bin/python -m unittest \
               tests.contract.test_installed_runtime_smoke_contract tests.contract.test_agent_journey_contract
           )
           python "$helper" verify "$preview"
           ARTIFACT_ID=99999999999999 python "$helper" card "$preview" > "$preview/card.md"
+          ARTIFACT_ID=99999999999999 python "$helper" card "$preview" --release-tag pr-preview --skill-marker > "$preview/release-card.md"
+          python "$helper" skill-note "$preview" > "$preview/skill-note.md"
       - name: Upload verified preview
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -134,13 +140,14 @@ jobs:
   pr-preview-comment:
     name: Update the PR preview card
     needs: pr-preview
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
       group: pr-preview-card-${{ github.event.pull_request.number }}
     permissions:
       actions: read
+      contents: write
       pull-requests: write
     steps:
       - name: Locate the successful upload
@@ -224,31 +231,191 @@ jobs:
             const { PR_NUMBER, PR_HEAD, ARTIFACT_ID, PACKAGING_ATTEMPT, SOURCE_RUN_ID } = process.env;
             const issue_number = Number(PR_NUMBER);
             const marker = '<!-- pr-installable-preview -->';
+            const tag = 'pr-preview';
+            const wheelPattern = /^gh_address_cr-(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+a([1-9][0-9]*)\.dev[0-9]+-py3-none-any\.whl$/;
             const directory = path.join(process.env.RUNNER_TEMP, 'comment-preview');
             const receipt = JSON.parse(fs.readFileSync(path.join(directory, 'receipt.json'), 'utf8'));
+            const match = wheelPattern.exec(receipt.file);
             if (receipt.pr !== PR_NUMBER || receipt.head !== PR_HEAD ||
                 receipt.runId !== SOURCE_RUN_ID || receipt.attempt !== PACKAGING_ATTEMPT ||
-                receipt.name !== 'gh-address-cr' ||
-                !/^gh_address_cr-[a-z0-9.+!]+-[a-z0-9_-]+\.whl$/.test(receipt.file)) {
+                receipt.name !== 'gh-address-cr' || !match || match[1] !== PR_NUMBER) {
               throw new Error('Downloaded receipt does not match the PR wheel');
             }
             const bytes = fs.readFileSync(path.join(directory, receipt.file));
             if (createHash('sha256').update(bytes).digest('hex') !== receipt.sha256) {
               throw new Error('Downloaded wheel checksum does not match');
             }
-            const panel = fs.readFileSync(path.join(directory, 'card.md'), 'utf8');
-            const body = marker + '\n' + panel.replaceAll('99999999999999', ARTIFACT_ID);
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.head.sha !== PR_HEAD ||
+                pr.head.repo?.id !== pr.base.repo?.id) {
+              core.notice('The PR head changed before the preview wheel could be published.');
+              return;
+            }
+            let release;
+            try {
+              ({ data: release } = await github.rest.repos.getReleaseByTag({ owner, repo, tag }));
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              try {
+                ({ data: release } = await github.rest.repos.createRelease({
+                  owner, repo, tag_name: tag, prerelease: true,
+                  name: 'PR Preview Builds',
+                  body: 'Rolling development wheel previews for open pull requests.',
+                }));
+              } catch (createError) {
+                if (createError.status !== 422) throw createError;
+                ({ data: release } = await github.rest.repos.getReleaseByTag({ owner, repo, tag }));
+              }
+            }
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
+              owner, repo, release_id: release.id, per_page: 100,
+            });
+            const expectedUrl = `https://github.com/${owner}/${repo}/releases/download/${tag}/${receipt.file}`;
+            const existingAsset = assets.find(asset => asset.name === receipt.file);
+            if (existingAsset && existingAsset.state === 'uploaded') {
+              if (existingAsset.browser_download_url !== expectedUrl || existingAsset.size !== bytes.length) {
+                throw new Error('Existing preview asset does not match expected URL or size');
+              }
+            } else {
+              if (existingAsset) {
+                try {
+                  await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: existingAsset.id });
+                } catch (deleteError) {
+                  if (deleteError.status !== 404) throw deleteError;
+                }
+              }
+              const { data: uploaded } = await github.rest.repos.uploadReleaseAsset({
+                owner, repo, release_id: release.id, name: receipt.file, data: bytes,
+                headers: { 'content-type': 'application/octet-stream', 'content-length': bytes.length },
+              });
+              if (uploaded.state !== 'uploaded' || uploaded.name !== receipt.file ||
+                  uploaded.browser_download_url !== expectedUrl) {
+                throw new Error('Uploaded preview asset name, state, or URL was altered by GitHub Releases');
+              }
+            }
+            const cutoff = Date.now() - 14 * 86400 * 1000;
+            const prOpenCache = new Map();
+            for (const asset of assets) {
+              const assetMatch = wheelPattern.exec(asset.name);
+              if (!assetMatch || asset.name === receipt.file) continue;
+              const assetPr = assetMatch[1];
+              const samePr = assetPr === PR_NUMBER;
+              const expired = Date.parse(asset.created_at) < cutoff;
+              if (!samePr && !expired) continue;
+              if (!samePr) {
+                let isOpen = prOpenCache.get(assetPr);
+                if (isOpen === undefined) {
+                  try {
+                    const { data: otherPr } = await github.rest.pulls.get({
+                      owner, repo, pull_number: Number(assetPr),
+                    });
+                    isOpen = otherPr.state === 'open';
+                  } catch (prError) {
+                    if (prError.status !== 404) throw prError;
+                    isOpen = false;
+                  }
+                  prOpenCache.set(assetPr, isOpen);
+                }
+                if (isOpen) continue;
+              }
+              try {
+                await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: asset.id });
+              } catch (deleteError) {
+                if (deleteError.status !== 404) throw deleteError;
+              }
+            }
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: issue_number, per_page: 100,
+            });
+            const skillChanged = files.some(file =>
+              file.filename.startsWith('skill/') || file.previous_filename?.startsWith('skill/'));
+            const skillNote = skillChanged
+              ? fs.readFileSync(path.join(directory, 'skill-note.md'), 'utf8').trim()
+              : '';
+            const panel = fs.readFileSync(path.join(directory, 'release-card.md'), 'utf8');
+            const body = marker + '\n' + panel
+              .replaceAll('99999999999999', ARTIFACT_ID)
+              .replace('\n<!-- pr-skill-note -->\n', skillNote ? `\n${skillNote}\n` : '');
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100,
             });
             const existing = comments.find(comment =>
               comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker + '\n'));
-            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
-            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.head.sha !== PR_HEAD ||
-                pr.head.repo?.id !== pr.base.repo?.id) {
+            const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+            if (livePr.state !== 'open' || livePr.base.ref !== 'main' || livePr.head.sha !== PR_HEAD ||
+                livePr.head.repo?.id !== livePr.base.repo?.id) {
               core.notice('The PR head changed before the card could be written.');
               return;
             }
             if (existing?.body === body) return;
             if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
             else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+  pr-preview-cleanup:
+    name: Clean up closed PR preview wheel
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pr-preview-card-${{ github.event.pull_request.number }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Remove preview wheel and retire PR card
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const marker = '<!-- pr-installable-preview -->';
+            const tag = 'pr-preview';
+            const wheelPattern = /^gh_address_cr-(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+a([1-9][0-9]*)\.dev[0-9]+-py3-none-any\.whl$/;
+            const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+            if (livePr.state === 'open') {
+              core.notice('PR is currently open; skipping stale cleanup.');
+              return;
+            }
+            let release;
+            try {
+              ({ data: release } = await github.rest.repos.getReleaseByTag({ owner, repo, tag }));
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            if (release) {
+              const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
+                owner, repo, release_id: release.id, per_page: 100,
+              });
+              for (const asset of assets) {
+                const match = wheelPattern.exec(asset.name);
+                if (!match || match[1] !== String(issue_number)) continue;
+                try {
+                  await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: asset.id });
+                } catch (deleteError) {
+                  if (deleteError.status !== 404) throw deleteError;
+                }
+              }
+            }
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker + '\n'));
+            if (!existing) return;
+            const merged = livePr.merged ?? context.payload.pull_request.merged;
+            const status = merged ? 'merged' : 'closed';
+            const body = [
+              marker,
+              '## PR Preview · Retired',
+              '',
+              `This PR was ${status} and its preview wheel has been removed from \`${tag}\`.`,
+              '',
+              'Install the stable release instead:',
+              '',
+              '```bash',
+              'uv tool install --force gh-address-cr',
+              '```',
+              '',
+            ].join('\n');
+            if (existing.body === body) return;
+            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });

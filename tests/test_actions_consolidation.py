@@ -5,6 +5,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -58,9 +60,19 @@ class ActionsConsolidationTests(unittest.TestCase):
         self.assertIn("  pull_request:", preview)
         for denied in ("  pull_request_target:", "  push:", "  schedule:", "  workflow_run:"):
             self.assertNotIn(denied, preview)
-        for job in ("pr-preview", "pr-preview-comment"):
+        for job in ("pr-preview", "pr-preview-comment", "pr-preview-cleanup"):
             block = preview.split(f"  {job}:\n", 1)[1].split("    steps:\n", 1)[0]
             self.assertIn("if: github.event_name == 'pull_request'", block)
-        comment = preview.split("  pr-preview-comment:\n", 1)[1]
+        comment = preview.split("  pr-preview-comment:\n", 1)[1].split("  pr-preview-cleanup:\n", 1)[0]
         self.assertIn("head.repo.full_name == github.repository", comment)
         self.assertNotIn("actions/checkout", comment)
+        preview_data = yaml.safe_load(preview)
+        cleanup_job = preview_data["jobs"]["pr-preview-cleanup"]
+        self.assertEqual(
+            cleanup_job["if"],
+            "github.event_name == 'pull_request' && github.event.action == 'closed' "
+            "&& github.event.pull_request.base.ref == 'main' "
+            "&& github.event.pull_request.head.repo.full_name == github.repository",
+        )
+        cleanup = preview.split("  pr-preview-cleanup:\n", 1)[1]
+        self.assertNotIn("actions/checkout", cleanup)
