@@ -32,6 +32,7 @@ from gh_address_cr.commands.high_level import (
     HighLevelReviewRuntime,
     summary_commands,
 )
+from gh_address_cr.commands.update import handle_update_command
 from gh_address_cr.core import session as session_store
 from gh_address_cr.core import workflow
 from gh_address_cr.core.command_names import AGENT_SUBCOMMANDS, PUBLIC_COMMAND_NAMES, PUBLIC_COMMANDS
@@ -65,7 +66,17 @@ from gh_address_cr.intake.findings import (
     parse_records as native_parse_records,
 )
 
-OUTPUT_MODE_COMMANDS = {"address", "review", "threads", "findings", "adapter", "submit-action", "version", "final-gate"}
+OUTPUT_MODE_COMMANDS = {
+    "address",
+    "review",
+    "threads",
+    "findings",
+    "adapter",
+    "submit-action",
+    "update",
+    "version",
+    "final-gate",
+}
 NATIVE_REVIEW_COMMANDS = {"address", "review", "threads", "findings", "adapter", "version"}
 UTILITY_COMMANDS = {"review-to-findings", "submit-feedback", "submit-action"}
 PR_SCOPED_IMPLICIT_COMMANDS = {"address", "review", "threads", "final-gate"}
@@ -263,6 +274,14 @@ def alias_help(command: str) -> str:
             "Checks GitHub CLI availability/authentication, optional repository access, and writable state directories.\n"
             "Default output is a structured JSON summary with stable checks, reason_code, and diagnostics fields.\n"
             "--machine explicitly requests the structured machine summary.\n"
+        )
+    if command == "update":
+        return (
+            "usage: gh-address-cr update [--check] [--human|--machine]\n\n"
+            "Stable release updater.\n\n"
+            "Detects how gh-address-cr is installed. For `uv tool` installs, upgrades to the latest stable release\n"
+            "(reinstalling the package name when currently pinned to a direct URL). For Homebrew, pipx, editable,\n"
+            "or venv installs, reports the exact upgrade command without modifying the environment.\n"
         )
     return ""
 
@@ -904,6 +923,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "  gh-address-cr review --auto-simple owner/repo 123 [--human|--lean|--summary]\n"
             "  gh-address-cr threads [owner/repo 123] [--human|--lean|--summary]\n"
             "  gh-address-cr doctor [owner/repo] [123]\n"
+            "  gh-address-cr update [--check] [--human|--machine]\n"
             "  gh-address-cr version\n"
             "  gh-address-cr findings owner/repo 123 --input findings.json [--human]\n"
             "  gh-address-cr --human adapter owner/repo 123 python3 tools/review_adapter.py\n"
@@ -949,6 +969,12 @@ def _dispatch_management_commands(args: argparse.Namespace) -> int | None:
             print(alias_help(args.command), end="")
             return 0
         return handle_doctor_command(args)
+
+    if args.command == "update":
+        if args.pr_number is None and (args.repo in {"-h", "--help"} or args.args[:1] in (["-h"], ["--help"])):
+            print(alias_help(args.command), end="")
+            return 0
+        return handle_update_command(args)
 
     if args.command == "final-gate":
         if getattr(args, "lean", False) or getattr(args, "summary", False):

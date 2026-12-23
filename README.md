@@ -25,7 +25,7 @@ Install the runtime CLI (choose one):
 
 ```bash
 pipx install gh-address-cr
-# or
+# or (recommended; supports `gh-address-cr update`)
 uv tool install gh-address-cr
 # or on macOS / Linux via Homebrew
 brew tap RbBtSn0w/tap && brew install gh-address-cr
@@ -588,6 +588,7 @@ final-gate
 review-to-findings --input <finding-blocks.md|->
 submit-feedback
 submit-action <action-request.json>
+update [--check]
 version / --version
 --machine
 --human

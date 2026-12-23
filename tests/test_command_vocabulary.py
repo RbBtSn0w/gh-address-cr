@@ -30,6 +30,7 @@ EXPECTED_PUBLIC_COMMAND_ORDER = (
     "review-to-findings",
     "submit-feedback",
     "submit-action",
+    "update",
     "version",
 )
 LEGACY_HELP_COMMAND_ORDER = tuple(name for name in EXPECTED_PUBLIC_COMMAND_ORDER if name != "agent")
