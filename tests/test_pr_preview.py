@@ -116,16 +116,17 @@ class PreviewWheelTests(unittest.TestCase):
 
             # Direct-URL PR comment card without skill changes.
             rel_panel = card(receipt, "RbBtSn0w/gh-address-cr", "123", download_url=RELEASE_URL)
-            self.assertIn(f'uvx --python 3.12 --from "{RELEASE_URL}" gh-address-cr --version', rel_panel)
+            self.assertIn("### Install this PR (`uv`)", rel_panel)
             self.assertIn(f'uv tool install --force --python 3.12 "{RELEASE_URL}"', rel_panel)
-            self.assertIn("gh-address-cr-dev --version", rel_panel)
-            self.assertIn("rehash", rel_panel)
-            self.assertIn("which gh-address-cr", rel_panel)
+            self.assertIn("gh-address-cr --version", rel_panel)
+            self.assertIn("Switch back to stable: `uv tool install --force gh-address-cr`", rel_panel)
+            self.assertIn("brew uninstall gh-address-cr", rel_panel)
+            self.assertIn("### Try without installing", rel_panel)
+            self.assertIn(f'uvx --python 3.12 --from "{RELEASE_URL}" \\', rel_panel)
+            self.assertIn("gh-address-cr address RbBtSn0w/gh-address-cr 421 --lean", rel_panel)
             self.assertIn(f'pipx run --spec "{RELEASE_URL}" gh-address-cr --version', rel_panel)
             self.assertIn(f'"{RELEASE_URL}#sha256={receipt["sha256"]}"', rel_panel)
             self.assertNotIn("#sha256=", rel_panel.split("uvx --python 3.12 --from", 1)[1].splitlines()[0])
-            self.assertIn("uv tool install --force gh-address-cr", rel_panel)
-            self.assertIn("uv tool uninstall gh-address-cr", rel_panel)
             self.assertNotIn("Skill changes included", rel_panel)
             self.assertNotIn("<!-- pr-skill-note -->", rel_panel)
 

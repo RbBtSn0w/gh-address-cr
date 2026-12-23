@@ -169,6 +169,7 @@ def _release_card(
     download_url: str,
     artifact_url: str,
     repository: str,
+    pr: str,
     artifact: str,
     attempt: str,
     wheel: str,
@@ -180,20 +181,23 @@ def _release_card(
 
 {meta} · Expires in 14 days
 
-### Quick try (zero-install, isolated)
-
-```bash
-uvx --python 3.12 --from "{download_url}" gh-address-cr --version
-```
-
-### Install for PR dogfooding
+### Install this PR (`uv`)
 
 ```bash
 uv tool install --force --python 3.12 "{download_url}"
-gh-address-cr-dev --version
+gh-address-cr --version
 ```
 
-Use `gh-address-cr-dev` to run this preview alongside a Homebrew-installed `gh-address-cr` without PATH shadowing (or run `hash -r` / `rehash` and check `which gh-address-cr`).
+Switch back to stable: `uv tool install --force gh-address-cr`
+
+> Using Homebrew? Manage `gh-address-cr` with `uv` (`brew uninstall gh-address-cr`) for one-command PR switching.
+
+### Try without installing
+
+```bash
+uvx --python 3.12 --from "{download_url}" \\
+  gh-address-cr address {repository} {pr} --lean
+```
 {skill_section}
 <details>
 <summary>Other installers &amp; SHA-256 verification</summary>
@@ -232,17 +236,6 @@ pipx run --spec "{download_url}" gh-address-cr --version
 SHA-256: `{digest}` · packaging attempt `{attempt}` · artifact `{artifact}`
 
 </details>
-
-<details>
-<summary>Switch back to stable / clean up</summary>
-
-```bash
-uv tool install --force gh-address-cr
-# or remove completely:
-uv tool uninstall gh-address-cr
-```
-
-</details>
 """
 
 
@@ -271,7 +264,7 @@ def card(
         else:
             skill_section = ""
         return _release_card(
-            meta, version, download_url, artifact_url, repository, artifact, attempt, wheel, digest, skill_section
+            meta, version, download_url, artifact_url, repository, pr, artifact, attempt, wheel, digest, skill_section
         )
     verify_cmd = _checksum_pipe(digest, f"$preview_dir/{wheel}")
     return f"""## PR Preview · `{PACKAGE} {version}`
