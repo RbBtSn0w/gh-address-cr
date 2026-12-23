@@ -18,8 +18,6 @@ class ActionsConsolidationTests(unittest.TestCase):
         })
 
     def test_target_guard_runs_for_base_edits_and_rejects_other_main_sources(self):
-        import yaml
-
         content = (WORKFLOWS / "ci.yml").read_text()
         ci = yaml.safe_load(content)
         events = ci[True]
@@ -29,10 +27,17 @@ class ActionsConsolidationTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request_target'", validate_base["if"])
         # The guard is a real executable step, rather than a duplicated policy.
         guard = validate_base["steps"][0]["run"]
-        for base, head, expected in (("main", "develop", 0), ("main", "feature", 0),
-                                     ("develop", "feature", 1)):
-            with self.subTest(base=base, head=head):
-                env = dict(os.environ, BASE_REF=base, HEAD_REF=head)
+        for base, head, same_repo, expected in (
+            ("main", "develop", "true", 0),
+            ("main", "feature", "false", 0),
+            ("improve_pr_install_ux", "ci/phase1-ci-dedup", "true", 0),
+            ("improve_pr_install_ux", "fork-feature", "false", 1),
+            ("develop", "feature", "true", 1),
+            ("marketplace", "feature", "true", 1),
+            ("release/v3", "feature", "true", 1),
+        ):
+            with self.subTest(base=base, head=head, same_repo=same_repo):
+                env = dict(os.environ, BASE_REF=base, HEAD_REF=head, SAME_REPO=same_repo)
                 result = subprocess.run(["bash", "-c", guard], env=env,
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -49,8 +54,6 @@ class ActionsConsolidationTests(unittest.TestCase):
             self.assertIn(target, brew)
 
     def test_metadata_event_never_executes_source_or_produces_preview(self):
-        import yaml
-
         ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
         validate_base = ci["jobs"]["validate-base"]
         self.assertEqual(validate_base["permissions"], {})

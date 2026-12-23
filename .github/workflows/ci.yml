@@ -41,8 +41,22 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          test "$BASE_REF" = main || { echo "::error::Task PRs must target main"; exit 1; }
+          if [ "$BASE_REF" = main ]; then
+            exit 0
+          fi
+          case "$BASE_REF" in
+            develop|marketplace|release/*)
+              echo "::error::PRs must target main or a same-repository stack branch, not $BASE_REF"
+              exit 1
+              ;;
+          esac
+          if [ "$SAME_REPO" = true ]; then
+            exit 0
+          fi
+          echo "::error::Fork PRs must target main"
+          exit 1
 
   lint:
     if: github.event_name != 'pull_request_target'
