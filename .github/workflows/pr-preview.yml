@@ -33,7 +33,10 @@ jobs:
               /^(docs\/|website\/|\.vscode\/|\.github\/ISSUE_TEMPLATE\/|\.github\/PULL_REQUEST_TEMPLATE\/)/.test(filename) ||
               /^[^/]+\.md$/.test(filename) ||
               filename === 'LICENSE';
-            if (files.length > 0 && files.every(f =>
+            const listingComplete = files.length < 3000 &&
+              (typeof context.payload.pull_request.changed_files !== 'number' ||
+               files.length >= context.payload.pull_request.changed_files);
+            if (files.length > 0 && listingComplete && files.every(f =>
               isDocsOrWebsiteOnly(f.filename) && (!f.previous_filename || isDocsOrWebsiteOnly(f.previous_filename))
             )) {
               core.notice('Docs/website-only PR; skipping Python CI wait and preview wheel build.');

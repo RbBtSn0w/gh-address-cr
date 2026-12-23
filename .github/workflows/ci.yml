@@ -22,7 +22,7 @@ concurrency:
     ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)
     || github.event_name == 'pull_request_target' && format('pr-target-{0}-{1}', github.event.pull_request.number, github.run_id)
     || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 
 # CI smoke runs exercise the installed CLI against placeholder repos without gh
 # auth. Route their spans to the development Gateway so synthetic failures never

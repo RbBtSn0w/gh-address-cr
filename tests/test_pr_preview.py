@@ -273,6 +273,7 @@ const matching = {
   created_at, pull_requests: [], status: 'completed', conclusion: 'success',
 };
 let changedFiles = [];
+let changedFilesCount = undefined;
 let listWorkflowRunsCalls = 0;
 let outputs = {};
 let notices = [];
@@ -295,7 +296,7 @@ const execute = () => {
     },
     paginate: (fn, args) => fn(args),
   }, { repo: { owner: 'RbBtSn0w', repo: 'gh-address-cr' }, payload: {
-    pull_request: { head, number: 421 },
+    pull_request: { head, number: 421, changed_files: changedFilesCount },
   }, runId: 11 }, {
     setOutput: (key, value) => { outputs[key] = value; },
     notice: msg => { notices.push(msg); },
@@ -320,6 +321,19 @@ const execute = () => {
 
   // Renaming from source code into docs/ must NOT skip preview generation or CI wait.
   changedFiles = [{ filename: 'docs/x.md', previous_filename: 'src/x.py' }];
+  await execute();
+  assert.deepEqual(outputs, { 'preview-needed': 'true', 'run-id': 22 });
+  assert.equal(listWorkflowRunsCalls, 1);
+
+  // Incomplete file listing (exceeding API cap or reported changed_files) must NOT skip preview.
+  changedFiles = [{ filename: 'docs/only-doc.md' }];
+  changedFilesCount = 3001;
+  await execute();
+  assert.deepEqual(outputs, { 'preview-needed': 'true', 'run-id': 22 });
+  assert.equal(listWorkflowRunsCalls, 1);
+
+  changedFiles = Array.from({ length: 3000 }, (_, i) => ({ filename: `docs/f${i}.md` }));
+  changedFilesCount = 3000;
   await execute();
   assert.deepEqual(outputs, { 'preview-needed': 'true', 'run-id': 22 });
   assert.equal(listWorkflowRunsCalls, 1);

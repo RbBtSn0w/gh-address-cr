@@ -139,6 +139,10 @@ class ActionsConsolidationTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, expected_rc, result.stderr + result.stdout)
 
+        self.assertEqual(
+            ci["concurrency"]["cancel-in-progress"],
+            "${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}",
+        )
         self.assertNotIn("pr-preview", ci["jobs"])
         preview = (WORKFLOWS / "pr-preview.yml").read_text()
         self.assertIn("  pull_request:", preview)
