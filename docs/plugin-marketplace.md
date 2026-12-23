@@ -159,3 +159,44 @@ same ZIP used by publication and optional manual account upload. `--check`
 rejects an archive output request rather than creating files during validation.
 Building requires the development tooling dependency PyYAML; it is not added
 to the installed review runtime's dependencies.
+
+## Antigravity plugin & Marketplace
+
+The Codex payload under `dist/plugin/gh-address-cr` and the `origin/marketplace`
+branch remain Codex-specific and unchanged. To build a separate Antigravity
+plugin bundle without altering the Codex contract:
+
+```bash
+scripts/dev_setup.sh
+source .venv/bin/activate
+python3 -m scripts.build_antigravity_plugin --output dist/antigravity-plugin/gh-address-cr
+```
+
+Validate and install the generated bundle locally with the Antigravity CLI:
+
+```bash
+agy plugin validate --strict dist/antigravity-plugin/gh-address-cr
+agy plugin install dist/antigravity-plugin/gh-address-cr
+```
+
+The bundle contains only Antigravity-supported top-level fields in
+`plugin.json`, a bundled 512×512 `assets/logo.png`, a user-facing `README.md`,
+the repository `LICENSE`, and the `skills/gh-address-cr/` payload copied from
+`skill/`. It does not bundle the Python runtime CLI; install or upgrade it
+separately with `pipx`.
+
+Automated publication runs through `.github/workflows/antigravity-marketplace.yml`,
+invoked by `.github/workflows/release.yml` via `workflow_call` after the stable
+tag is created (or manually via `workflow_dispatch` with a required stable
+`vX.Y.Z` tag). It is gated by `vars.RELEASE_ENABLED == 'true'`, verifies that
+the checked-out commit is tagged with `vX.Y.Z`, stamps package metadata with
+`scripts/set_package_version.py`, installs the project before running tests,
+and publishes idempotently to the `antigravity-marketplace` branch using
+`scripts/release/antigravity_plugin_release.py --expected-version` without
+force-pushing. After pushing, it reads back the remote branch to verify exact
+file contents.
+
+To submit the validated plugin to the public Antigravity Marketplace
+(`antigravity-plugins-partners`), use the official partner intake form:
+https://forms.gle/2EX5RFYPoJe1UgxR9 (see
+https://antigravity.google/docs/build-plugins for current checklist details).
