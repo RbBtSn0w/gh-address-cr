@@ -153,6 +153,7 @@ def publish(
     remote: str = DEFAULT_REMOTE,
     branch: str = DEFAULT_BRANCH,
     source_ref: str = "",
+    expected_version: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
     """Publish a validated Antigravity plugin payload to the target branch."""
@@ -161,7 +162,15 @@ def publish(
     root = repo_root or Path.cwd()
     remote_url = _git(["remote", "get-url", remote], cwd=root).stdout.strip()
     candidate_files = _snapshot_files(payload_root)
-    builder.validate_payload(payload_root, expected_version=str(_read_manifest_version(candidate_files, label="candidate snapshot")))
+    candidate_version = _read_manifest_version(candidate_files, label="candidate snapshot")
+    if expected_version is not None:
+        if not STABLE_VERSION_RE.match(expected_version):
+            raise ValueError(f"expected_version must be X.Y.Z, got {expected_version!r}")
+        if str(candidate_version) != expected_version:
+            raise ValueError(
+                f"Manifest version ({candidate_version}) does not match expected release version ({expected_version})"
+            )
+    builder.validate_payload(payload_root, expected_version=str(candidate_version))
 
     branch_exists = _remote_branch_exists(root, remote, branch)
     with tempfile.TemporaryDirectory() as temp_dir_raw:
@@ -197,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     publish_parser.add_argument("--remote", default=DEFAULT_REMOTE, help="Git remote name (default: origin).")
     publish_parser.add_argument("--branch", default=DEFAULT_BRANCH, help=f"Target branch (default: {DEFAULT_BRANCH}).")
     publish_parser.add_argument("--source-ref", default="", help="Optional source tag/ref recorded in commit message.")
+    publish_parser.add_argument("--expected-version", help="Require plugin.json version to equal this X.Y.Z version.")
     publish_parser.add_argument("--dry-run", action="store_true", help="Compute action without pushing.")
 
     args = parser.parse_args(argv)
@@ -206,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             remote=args.remote,
             branch=args.branch,
             source_ref=args.source_ref,
+            expected_version=args.expected_version,
             dry_run=args.dry_run,
         )
         print(json.dumps(result, indent=2))

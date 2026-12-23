@@ -69,6 +69,20 @@ class AntigravityPluginReleaseTest(unittest.TestCase):
             self.assertEqual(manifest["version"], "1.0.1")
             self.assertTrue((check_dir / "LICENSE").is_file())
 
+    def test_publish_rejects_mismatched_expected_version(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            _, repo = _init_bare_and_repo(root)
+            v1 = _build_fixture_payload(root, "1.0.0")
+            with self.assertRaisesRegex(ValueError, "does not match expected release version"):
+                publisher.publish(
+                    v1,
+                    repo_root=repo,
+                    branch="antigravity-marketplace",
+                    source_ref="v1.0.1",
+                    expected_version="1.0.1",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

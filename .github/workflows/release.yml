@@ -378,6 +378,17 @@ jobs:
           path: ${{ runner.temp }}/marketplace-receipt.json
           if-no-files-found: warn
 
+  publish-antigravity-marketplace:
+    name: Publish Antigravity Marketplace
+    needs: [verify, recovery-input, publish]
+    if: always() && needs.publish.result == 'success' && vars.RELEASE_ENABLED == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/antigravity-marketplace.yml
+    with:
+      source_sha: ${{ needs.recovery-input.outputs.source_sha || needs.verify.outputs.source_sha }}
+      version: ${{ needs.recovery-input.outputs.version || needs.verify.outputs.version }}
+
   result:
     name: Release outcome
     permissions:

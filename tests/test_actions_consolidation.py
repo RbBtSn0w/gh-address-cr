@@ -14,7 +14,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 class ActionsConsolidationTests(unittest.TestCase):
     def test_operational_workflows(self):
         self.assertEqual({p.name for p in WORKFLOWS.glob("*.yml")}, {
-            "ci.yml", "feedback-triage.yml", "homebrew.yml", "release.yml", "plugin-marketplace.yml", "pr-commit-semantics.yml", "pr-preview.yml",
+            "antigravity-marketplace.yml", "ci.yml", "feedback-triage.yml", "homebrew.yml", "release.yml", "plugin-marketplace.yml", "pr-commit-semantics.yml", "pr-preview.yml",
         })
 
     def test_target_guard_runs_for_base_edits_and_rejects_other_main_sources(self):
