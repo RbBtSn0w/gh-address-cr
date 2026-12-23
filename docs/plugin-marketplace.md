@@ -192,7 +192,10 @@ tag is created (or manually via `workflow_dispatch` with a required stable
 builder and publisher from the trusted `github.workflow_sha` checkout while
 reading `skill/`, `assets/plugin/`, and `LICENSE` from the selected stable tag
 checked out under `source/` (so earlier stable tags such as `v3.25.0` can also
-be backfilled), verifies that the source commit is tagged with `vX.Y.Z`, passes
+be backfilled when the marketplace branch does not already hold a newer version;
+an older tag with a newer branch snapshot exits successfully with
+`"published": false` and publishes nothing), verifies that the source commit is
+tagged with `vX.Y.Z`, passes
 `--version` explicitly to `scripts/build_antigravity_plugin.py`, and publishes
 idempotently to the `antigravity-marketplace` branch using
 `scripts/release/antigravity_plugin_release.py --expected-version` without

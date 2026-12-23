@@ -144,21 +144,82 @@ class AntigravityPluginPackagingTest(unittest.TestCase):
                 self.assertEqual(archived_manifest["version"], "9.8.7")
                 self.assertEqual(archive.read("gh-address-cr/LICENSE").decode("utf-8"), "MIT License (fixture)\n")
 
-            invalid = subprocess.run(
+            for bad_version in ("v9.8.7", "9.8.7\n"):
+                invalid = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "scripts.build_antigravity_plugin",
+                        "--version",
+                        bad_version,
+                        "--check",
+                    ],
+                    text=True,
+                    capture_output=True,
+                    cwd=ROOT,
+                )
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn("X.Y.Z", invalid.stderr)
+
+            # Output overlapping external source directory must fail without deleting inputs.
+            overlap_output = subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "scripts.build_antigravity_plugin",
+                    "--source-root",
+                    str(skill_dir),
+                    "--assets-root",
+                    str(assets_dir),
+                    "--license",
+                    str(license_path),
                     "--version",
-                    "v9.8.7",
-                    "--check",
+                    "9.8.7",
+                    "--output",
+                    str(root),
                 ],
                 text=True,
                 capture_output=True,
                 cwd=ROOT,
             )
-            self.assertNotEqual(invalid.returncode, 0)
-            self.assertIn("X.Y.Z", invalid.stderr)
+            self.assertNotEqual(overlap_output.returncode, 0)
+            self.assertTrue((skill_dir / "SKILL.md").is_file())
+
+            # Archive overwriting an external input file must fail without modifying it.
+            overlap_archive = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.build_antigravity_plugin",
+                    "--source-root",
+                    str(skill_dir),
+                    "--assets-root",
+                    str(assets_dir),
+                    "--license",
+                    str(license_path),
+                    "--version",
+                    "9.8.7",
+                    "--output",
+                    str(root / "safe-out"),
+                    "--archive",
+                    str(license_path),
+                ],
+                text=True,
+                capture_output=True,
+                cwd=ROOT,
+            )
+            self.assertNotEqual(overlap_archive.returncode, 0)
+            self.assertEqual(license_path.read_text(encoding="utf-8"), "MIT License (fixture)\n")
+
+    def test_build_payload_preserves_prerelease_project_version_without_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pyproject = root / "pyproject.toml"
+            pyproject.write_text('[project]\nname = "gh-address-cr"\nversion = "1.2.3rc1"\n', encoding="utf-8")
+            payload = root / "gh-address-cr"
+            builder.build_payload(payload, pyproject_path=pyproject)
+            manifest = json.loads((payload / "plugin.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["version"], "1.2.3rc1")
 
 
 if __name__ == "__main__":

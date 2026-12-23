@@ -82,7 +82,7 @@ pipx upgrade gh-address-cr
 def manifest(pyproject_path: Path | None = None, *, version: str | None = None) -> dict[str, object]:
     """Return the Antigravity plugin.json manifest derived from repository metadata."""
     resolved_version = codex_builder.pyproject_version(pyproject_path) if version is None else version
-    if version is not None and (not isinstance(resolved_version, str) or not STABLE_VERSION_RE.match(resolved_version)):
+    if version is not None and (not isinstance(resolved_version, str) or not STABLE_VERSION_RE.fullmatch(resolved_version)):
         raise ValueError(f"Antigravity plugin version must match X.Y.Z, got {resolved_version!r}")
     return {
         "name": "gh-address-cr",
@@ -183,7 +183,7 @@ def validate_payload(
         raise ValueError("Antigravity plugin.json must be a JSON object")
     version = codex_builder.pyproject_version(pyproject_path) if expected_version is None else expected_version
     validate_manifest_structure(root, version)
-    if root != manifest(pyproject_path, version=version):
+    if root != manifest(pyproject_path, version=expected_version):
         raise ValueError("Antigravity plugin manifest does not match the generated contract")
     if not (payload_root / str(root["logo"])).is_file():
         raise ValueError("Missing Antigravity plugin logo file")
@@ -240,6 +240,15 @@ def write_archive(
             archive.writestr(info, path.read_bytes())
 
 
+def _validate_no_input_overlap(target: Path, inputs: list[Path], *, label: str) -> None:
+    """Reject output or archive paths that would delete or overwrite an input path."""
+    resolved_target = target.resolve()
+    for raw_input in inputs:
+        resolved_input = raw_input.resolve()
+        if resolved_target.is_relative_to(resolved_input) or resolved_input.is_relative_to(resolved_target):
+            raise ValueError(f"{label} path must not overlap with input path: {raw_input}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build the gh-address-cr Antigravity plugin payload.")
     parser.add_argument(
@@ -263,6 +272,21 @@ def main(argv: list[str] | None = None) -> int:
     source_root = codex_builder.output_path(args.source_root) if args.source_root else None
     assets_root = codex_builder.output_path(args.assets_root) if args.assets_root else None
     license_path = codex_builder.output_path(args.license_path) if args.license_path else None
+    selected_inputs = [
+        source_root or codex_builder.SKILL_ROOT,
+        assets_root or ASSETS_ROOT,
+        license_path or LICENSE_PATH,
+    ]
+    destination = codex_builder.output_path(args.output)
+    archive_path = codex_builder.output_path(args.archive) if args.archive else None
+    if not args.check:
+        codex_builder.validate_output_path(destination)
+        _validate_no_input_overlap(destination, selected_inputs, label="Output")
+        if archive_path:
+            codex_builder.validate_output_path(archive_path)
+            _validate_no_input_overlap(archive_path, selected_inputs, label="Archive")
+            if archive_path.resolve().is_relative_to(destination.resolve()) or archive_path.is_symlink():
+                raise ValueError("Archive must be outside the plugin payload and not a symlink")
 
     with tempfile.TemporaryDirectory() as temp_dir:
         expected_root = Path(temp_dir) / "gh-address-cr"
@@ -277,12 +301,6 @@ def main(argv: list[str] | None = None) -> int:
             print("antigravity plugin payload can be generated")
             return 0
 
-        destination = codex_builder.output_path(args.output)
-        codex_builder.validate_output_path(destination)
-        resolved = destination.resolve()
-        archive_path = codex_builder.output_path(args.archive) if args.archive else None
-        if archive_path and (archive_path.resolve().is_relative_to(resolved) or archive_path.is_symlink()):
-            raise ValueError("Archive must be outside the plugin payload and not a symlink")
         if destination.exists():
             shutil.rmtree(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
