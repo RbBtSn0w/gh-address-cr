@@ -1,26 +1,26 @@
 {
   "archive": {
-    "name": "gh-address-cr-3.25.0.zip",
-    "sha256": "3f7257d0e7b18c5d93ef52055a5d54e5d81c3a1eae2093adb6602af5972e4a2c"
+    "name": "gh-address-cr-3.26.0.zip",
+    "sha256": "8f1de16cd049b9e200a392e1cb8d10f976bb1d4988d5103aec1d1980e94c7ac9"
   },
-  "build_run_url": "https://github.com/RbBtSn0w/gh-address-cr/actions/runs/50624169183",
+  "build_run_url": "https://github.com/RbBtSn0w/gh-address-cr/actions/runs/51745276891",
   "files": {
-    ".codex-plugin/plugin.json": "eb4a1fb41358cdddd55209515db2068683b1d747118f427b6b8bae7254d283cf",
+    ".codex-plugin/plugin.json": "c54f9b044a075ad9dd5a811dd19e8405c261589b71e1fdee3882d70a1c32b5d4",
     "assets/icon.png": "2d6eefb67296daaaf20fdd48006cdc300a7103f5acb1ab55fd5bf08e06af3caa",
     "assets/logo.png": "8b80f6a87f80c38f8900d63e5c3a193ba52225920abfba14d55ddadbf3472e55",
     "assets/screenshot-1.png": "cb4dd0be3d389ed6ec20d5b1f2b3ac8dab7deb0b9b47c06855e834c5fbe1224f",
-    "plugin.json": "13c3870e807818b67c95c5606f9450eb3f4eea760f347cc69743871552d96d5f",
-    "skills/gh-address-cr/SKILL.md": "54ecdc059cd635349c160f23103dce9dad9a90af9f5f46a0770a9235d3f33810",
+    "plugin.json": "b793a5e2aedb6fe9999368b6f793006ae390f8a7703a68dd9a7b0e5997d505c9",
+    "skills/gh-address-cr/SKILL.md": "01e7773f75604b056b743b4782cfd9404d776cf34caa8500b075fbe8fb20594c",
     "skills/gh-address-cr/agents/openai.yaml": "47e82cadc84a428f9adf121f8cf1f2b84c787f87afa8fa82ee1d16e42d49c78d",
-    "skills/gh-address-cr/references/agent-protocol.md": "a210f4e3eeec0d6bac86f9b08f632e89bea2884c48dce5091ee211487fd4e0b6",
-    "skills/gh-address-cr/references/completion-contract.md": "76091b45f6680579036700aa7a1014660998944b58c7d53273fd68329d7e7391",
-    "skills/gh-address-cr/references/cr-triage-checklist.md": "f53de9068552215326aa03020f4e1469b64ec8ca2f0cd5c82ce1b5c738052cbb",
+    "skills/gh-address-cr/references/agent-protocol.md": "de8601a62bd962c706e6aba45d38f9145817f8aa64b18259aa0e93c7c651f775",
+    "skills/gh-address-cr/references/completion-contract.md": "8e81c388d525536770dfe1f5f480bc4e8d7115eb9eb7a19b6ee5bbcd1296c6e5",
+    "skills/gh-address-cr/references/cr-triage-checklist.md": "c9afe60e83155146071b4d976bd2c89aaaa29b786ff9e5e6e3a6a03e68005f45",
     "skills/gh-address-cr/references/evidence-ledger.md": "54b370c45001152844eb509a7e5b55cf089812b2936d4521cc24f33ed36b8acb",
     "skills/gh-address-cr/references/feedback.md": "3e3f22ed2a5052408091efb5931a3bc687057d51fd52a7a80239060aabba6984",
     "skills/gh-address-cr/references/mode-producer-matrix.md": "d50860011c9250ef0f32505f4f2b42b159e2bc8f227be9dae71c3e0b04ae26cb",
     "skills/gh-address-cr/references/stacked-pr-workflow.md": "8d682f65581965dd19ad1bb405f366bfacb7477943ce2fa581b6f4369c721f70",
-    "skills/gh-address-cr/references/status-action-map.md": "dda4d88cb2154a2ac1469bad282d35df37410706e21ba8c007c2dd31fe9eada0",
-    "skills/gh-address-cr/runtime-requirements.json": "ac77f05b6ae6c6152a59959bcfa191d154c93c15e7d9b7cfd346306aaa811b28"
+    "skills/gh-address-cr/references/status-action-map.md": "2c57cdc75b5fefd9b282866c5bbc8804991d1d56bd34bd3a59cb9af0eb60e8ce",
+    "skills/gh-address-cr/runtime-requirements.json": "d02955d8eb27eada102eeb2c9464af03d0fadd7ee268b6710d9d1a943bfdb0c2"
   },
   "schema_version": "plugin-publication.v1",
   "snapshot": {
@@ -45,9 +45,9 @@
       ]
     },
     "license": "MIT License\n\nCopyright (c) 2026 RbBtSn0w\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
-    "readme": "# GH Address CR Marketplace\n\nStable plugin version: 3.25.0.\n\nInstall the gh-address-cr runtime separately using pipx or Homebrew.\nRegister this Git source with an explicit marketplace ref:\n\n```bash\ncodex plugin marketplace add RbBtSn0w/gh-address-cr --ref marketplace\ncodex plugin add gh-address-cr@gh-address-cr-community\n```\n\nSee the source repository documentation for update and recovery instructions.\n"
+    "readme": "# GH Address CR Marketplace\n\nStable plugin version: 3.26.0.\n\nInstall the gh-address-cr runtime separately using pipx or Homebrew.\nRegister this Git source with an explicit marketplace ref:\n\n```bash\ncodex plugin marketplace add RbBtSn0w/gh-address-cr --ref marketplace\ncodex plugin add gh-address-cr@gh-address-cr-community\n```\n\nSee the source repository documentation for update and recovery instructions.\n"
   },
-  "source_commit": "027717bb52d42d0903abca7eaa5a47a1e8af7522",
-  "source_tag": "v3.25.0",
-  "version": "3.25.0"
+  "source_commit": "d7fbbd485010301f7d79f9d9c48fcf6d2d662e44",
+  "source_tag": "v3.26.0",
+  "version": "3.26.0"
 }

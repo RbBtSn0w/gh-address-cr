@@ -53,7 +53,7 @@ High-level commands emit structured JSON by default. Agents must consume these f
 - `stack_diagnostic` (on `STACK_CONTEXT_INVALID` / `STACK_CONTEXT_UNAVAILABLE` rejections from request issue, response submit, publish, and validation evidence: `{reason_code, invariant?}`; `invariant` is omitted when no bounded cause is known; no revision ids)
 - `rejection_persistence` (on those two request-time rejections only: `schema_version=request-rejection-persistence.v1`, `storage=committed|not_committed|unknown`, `projection=current|failed|not_attempted`, `record_id` when committed, and an optional bounded storage failure `reason_code`). A committed `request-rejection.v1` event survives in the existing evidence projection/archive; it is diagnostic evidence, never a handled item or reply.
 
-`reason_code` is the stable machine reason. `waiting_on` is the stable wait-state category. `commands` contains executable command templates for the current PR; prefer those over reconstructing commands manually. Lean output keeps only `item_id`, `thread_id`, `path`, `line`, `state`, `status`, `is_resolved`, `is_outdated`, `claimable`, `accepted_response_present`, and `reply_evidence_present`.
+`reason_code` is the stable machine reason. `waiting_on` is the stable wait-state category. `commands` contains executable command templates for the current PR; prefer `primary_action` (`command` or symmetric `options`) and `commands` over reconstructing commands manually. Lean output keeps only `item_id`, `alias`, `thread_id`, `path`, `line`, `state`, `status`, `is_resolved`, `is_outdated`, `claimable`, `accepted_response_present`, and `reply_evidence_present`; full thread bodies remain in `artifact_path` (or via `gh-address-cr threads <owner/repo> <pr_number>` without `--lean`).
 
 ## Commands
 
@@ -75,30 +75,33 @@ High-level commands emit structured JSON by default. Agents must consume these f
   - Records reply evidence for a thread resolved outside the runtime. With the validation arguments it also records validation evidence in the same call (`REPLY_AND_VALIDATION_EVIDENCE_RECORDED`); an incomplete validation set is rejected before anything is recorded.
 
 `gh-address-cr agent resolve` is the current GitHub review-thread shortcut.
-Use only the supported command shapes below; selection, disposition, and stale
-handling are validated together rather than forming an unrestricted product.
-Local findings instead use `agent classify` → `agent next` → response skeleton
-→ `agent submit` and must not publish GitHub side effects.
+Every non-`--input` call requires an explicit `--disposition` (`fix`, `trivial`,
+`reject`, `clarify`, or `defer`) and a non-empty `--why` rationale; there is no
+implicit default `fix` (omitting `--disposition` fails fast with
+`MISSING_DISPOSITION`). Use only the supported command shapes below; selection,
+disposition, and stale handling are validated together rather than forming an
+unrestricted product. Local findings instead use `agent classify` → `agent next`
+→ response skeleton → `agent submit` and must not publish GitHub side effects.
 
-- `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed@<ms>ms> [--severity P0|P1|P2|P3|P4 --severity-note <why>] [--publish]`
-  - Single unified resolution surface (disposition=fix, selection=item_id). Classifies, claims, submits, and optionally publishes one straightforward GitHub-thread fix. Classification is recorded internally, so no separate `agent classify` round-trip is required.
+- `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition fix --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed@<ms>ms> [--severity P0|P1|P2|P3|P4 --severity-note <why>] [--publish]`
+  - Single unified resolution surface (explicit `disposition=fix`, `selection=item_id`). Classifies, claims, submits, and optionally publishes one straightforward GitHub-thread fix. Classification is recorded internally, so no separate `agent classify` round-trip is required.
   - For multiple touched files, pass repeated `--file <path1> --file <path2>` or a quoted string (`--files "<path1>, <path2>"`). Unquoted space-delimited paths after `--files` cause CLI argument parse errors.
-- `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition trivial ... [--publish]`
+- `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition trivial --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed@<ms>ms> [--publish]`
   - Narrow fast path for documentation or typo-only GitHub threads. Non-trivial or sensitive threads fail with `TRIVIAL_THREAD_NOT_ELIGIBLE`.
 - `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition reject|clarify|defer --why <text> [--stale] [--publish]`
   - Decline exactly one thread, fresh or stale, with a reason. No `--commit`/`--files`/`--validation`.
-- `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --closed [--commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed> | --disposition clarify|reject|defer --why <text>]`
+- `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --closed [--disposition fix --commit <sha> --files <paths> --summary <text> --why <text> --validation <cmd=passed> | --disposition clarify|reject|defer --why <text>]`
   - For a thread resolved on GitHub without a reply from this session (the case final-gate blocks with `FINAL_GATE_MISSING_REPLY_EVIDENCE`): reopens it locally and runs the normal claim, submit, and publish in one call, so the runtime posts the reply and resolves the thread again. Rejected with `THREAD_NOT_RESOLVED` for an open thread and `CLOSED_THREAD_NEEDS_NO_REPLY` when no reply is required.
 - `gh-address-cr agent resolve <owner/repo> <pr_number> <item_id> --disposition defer --why <text> [--stale] [--publish]`
   - Canonical defer form for one GitHub review thread; stale handling remains optional.
 - `gh-address-cr agent resolve <owner/repo> <pr_number> --input <batch-response.json> [--publish]`
-  - Routes explicit per-thread batch evidence through the lease and validation contract. Batch input carries a decision for each item; it does not accept a top-level disposition.
-- `gh-address-cr agent resolve <owner/repo> <pr_number> --commit <sha> --files <paths> --validation <cmd=passed@<ms>ms> --why <why> [--severity ... --severity-note <why>] [--publish]`
-  - Homogeneous repeated-concern shortcut for matching GitHub-thread items already present in the runtime session (selection=files, no `<item_id>`).
+  - Routes explicit per-thread batch evidence through the lease and validation contract. Batch input carries a decision for each item (with per-item `summary`/`why`); it does not accept a top-level `--disposition`.
+- `gh-address-cr agent resolve <owner/repo> <pr_number> --disposition fix --commit <sha> --files <paths> --validation <cmd=passed@<ms>ms> --why <why> [--severity ... --severity-note <why>] [--publish]`
+  - Homogeneous repeated-concern shortcut for matching GitHub-thread items already present in the runtime session (`selection=files`, no `<item_id>`).
 - `gh-address-cr agent resolve <owner/repo> <pr_number> --disposition reject|clarify|defer --files <paths> --why <why> [--stale] [--publish]`
-  - Decline every matching GitHub-thread item with one shared reply (selection=files).
-- `gh-address-cr agent resolve <owner/repo> <pr_number> --commit <sha> --files <paths> --validation <cmd=passed@<ms>ms> --stale [--severity ... --severity-note <why>] [--publish]`
-  - Handles matching `STALE` or outdated GitHub-thread items through evidence, leases, publish, and final-gate. It never marks stale threads resolved directly.
+  - Decline every matching GitHub-thread item with one shared reply (`selection=files`).
+- `gh-address-cr agent resolve <owner/repo> <pr_number> --disposition fix --commit <sha> --files <paths> --validation <cmd=passed@<ms>ms> --why <why> --stale [--severity ... --severity-note <why>] [--publish]`
+  - Handles matching `STALE` or outdated GitHub-thread items through evidence, leases, publish, and final-gate. Requires explicit `--disposition fix` and non-empty `--why`; it never marks stale threads resolved directly.
 - `gh-address-cr agent leases <owner/repo> <pr_number>`
   - Inspects active and terminal claims.
 - `gh-address-cr agent reclaim <owner/repo> <pr_number>`
@@ -108,7 +111,7 @@ Local findings instead use `agent classify` → `agent next` → response skelet
 - `gh-address-cr agent orchestrate autopilot <owner/repo> <pr_number>`
   - Optional advanced dry-run planning surface. Side-effecting execution is not enabled by default, and the single-agent path does not require orchestration.
 
-The public agent protocol is `1.1` and the skill contract is `1.1`. An
+The public agent protocol is `1.1` and the skill contract is `1.2`. An
 `ActionRequest` is runtime-authored and must carry a supported
 `schema_version`; a request file written by an older runtime (for example `1.0`
 from 3.15.x) is rejected at submit with `REQUEST_PROTOCOL_SUPERSEDED`, and
@@ -219,12 +222,12 @@ For GitHub thread `fix`, `fix_reply` **must be a JSON object**, not a string. A 
 
 Review signal is evidence-backed. The runtime stores `P0`, `P1`, `P2`, `P3`, or `P4` severity only when the marker is explicit in the producer payload or in the original GitHub review-thread comment. Reviewer `high`, `medium`, and `low priority` markers are preserved as raw priority evidence and are not mapped to P-scale severity. Published fix replies show exactly one canonical `Review signal:` line for either trusted P-scale severity or raw reviewer priority, and omit the line when neither signal is present. A fix response may include explicit `fix_reply.severity`; if it conflicts with first-scene severity evidence, include `fix_reply.severity_note` or the response is rejected with `SEVERITY_OVERRIDE_NOTE_REQUIRED`.
 
-Clarify, defer, and reject responses require `reply_markdown`. GitHub side-effect claims from AI agents are invalid. Efficiency telemetry is reported through `final-gate`, `audit_summary.md`, and structured efficiency reports, not appended to individual GitHub review-thread replies; agents must not manually add telemetry summaries to PR thread comments.
+Clarify, defer, and reject responses require `reply_markdown`. GitHub side-effect claims from AI agents are invalid. Prefer targeted per-thread validation commands when practical; identical validation runs reused across threads are automatically deduplicated in session efficiency telemetry by `(command, result, timing, commit_hash)` (omitting both `commit_hash` and measured timing causes identical commands in the same session to share one key). Efficiency telemetry is reported through `final-gate`, `audit_summary.md`, and structured efficiency reports, not appended to individual GitHub review-thread replies; agents must not manually add telemetry summaries to PR thread comments.
 
 For `--validation`, use `<command>=<result>` when you need a result other than the default `passed`. Values without an explicit result suffix are treated as the full command, so environment assignments like `PYENV_VERSION=3.10.19 python -m unittest` are preserved. The result token may carry a trailing measured-duration suffix `@<n>ms` or `@<n>s` (e.g. `python3 -m unittest discover -s tests=passed@4200ms`); the runtime records that duration for efficiency reporting. Record the exact command you ran, repository-relative and free of absolute local paths or secrets, because it is published in the reply and is what a reviewer reruns; a label such as `unit-tests` cannot be re-verified. Omitting the suffix records zero duration and surfaces a `TELEMETRY_TIMING_UNAVAILABLE` diagnostic instead of a misleading `0ms` slowest-operation row, so include real timing by default.
 
 ## Batch Notes
 
-`BatchActionResponse` is limited to GitHub review-thread `fix` evidence with existing per-item leases; it is not a GitHub publishing shortcut and does not support local findings. Prefer `agent resolve --input <batch-response.json>` when one files/validation set addresses multiple already-synced GitHub threads, and keep per-thread summary/why entries for reviewer-facing replies. Commit evidence is a publish-time hydration input, not a worker-submit prerequisite. `agent resolve --input <batch-response.json>` fails with `BATCH_RESPONSE_FILE_NOT_FOUND` if the file is missing; for a homogeneous repeated concern use the non-batch `agent resolve --commit <sha> --files <paths> --validation <cmd=passed@<ms>ms> --why <why>` form instead. When `resolve` returns `PER_THREAD_EVIDENCE_REQUIRED`, run `agent next --batch --agent-id <id>` to create the batch leases and skeleton instead of hand-writing the JSON shape.
+`BatchActionResponse` is limited to GitHub review-thread `fix` evidence with existing per-item leases; it is not a GitHub publishing shortcut and does not support local findings. Prefer `agent resolve --input <batch-response.json>` when one files/validation set addresses multiple already-synced GitHub threads, and keep per-thread summary/why entries for reviewer-facing replies. Commit evidence is a publish-time hydration input, not a worker-submit prerequisite. `agent resolve --input <batch-response.json>` fails with `BATCH_RESPONSE_FILE_NOT_FOUND` if the file is missing; for a homogeneous repeated concern use the non-batch `agent resolve --disposition fix --commit <sha> --files <paths> --validation <cmd=passed@<ms>ms> --why <why>` form instead. When `resolve` returns `PER_THREAD_EVIDENCE_REQUIRED`, run `agent next --batch --agent-id <id>` to create the batch leases and skeleton instead of hand-writing the JSON shape.
 
 `agent next` emits both `request_path` and `response_skeleton_path`. Prefer filling the skeleton instead of hand-writing `ActionResponse` JSON. Required user-supplied fields are intentionally empty so an unedited skeleton is rejected instead of published.
