@@ -7,5 +7,5 @@
     "gh-address-cr",
     "python3 -m gh_address_cr"
   ],
-  "skill_contract_version": "1.1"
+  "skill_contract_version": "1.2"
 }
