@@ -178,6 +178,23 @@ def validate_merged_bottles(spec: dict, expected: dict, *, version: str, rebuild
         raise ValueError("merged bottle specification differs from the four build records")
 
 
+def install_dependencies(target: str, phase: str) -> float:
+    """Give Intel source builds their own budget without relaxing application checks."""
+    if target not in shared.TARGETS or phase not in {"build", "baseline", "candidate", "python-reinstall"}:
+        raise ValueError("unsupported Homebrew dependency phase or target")
+    timeout = 7200 if target.endswith("-intel") else 3600
+    command = (["brew", "reinstall", "python@3.14"] if phase == "python-reinstall" else
+               ["brew", "install", "--only-dependencies", shared.FORMULA])
+    print(f"Homebrew {target} {phase} dependencies started (limit {timeout}s)", flush=True)
+    started = time.monotonic()
+    try:
+        shared.command(command, timeout=timeout)
+    finally:
+        elapsed = time.monotonic() - started
+        print(f"Homebrew {target} {phase} dependency elapsed time {elapsed:.3f}s", flush=True)
+    return elapsed
+
+
 def build(directory: Path, snapshot_dir: Path, target: str, rebuild: int) -> None:
     payload, _ = load_snapshot(snapshot_dir)
     version = payload["version"]
@@ -195,9 +212,7 @@ def build(directory: Path, snapshot_dir: Path, target: str, rebuild: int) -> Non
         raise ValueError("recovery never builds missing bottles; original bundle required")
     block = f'  bottle do\n    root_url "{bottle_root(version)}"\n    rebuild {rebuild}\n  end' if rebuild else ""
     stage_formula(shared.formula_text(payload, bottle_block=block))
-    started = time.monotonic()
-    shared.command(["brew", "install", "--only-dependencies", shared.FORMULA])
-    dependency_seconds = time.monotonic() - started
+    dependency_seconds = install_dependencies(target, "build")
     shared.command(["brew", "audit", "--formula", "--strict", shared.FORMULA])
     started = time.monotonic()
     installed = shared.command(["brew", "install", "--verbose", "--display-times", "--build-bottle", shared.FORMULA])
@@ -322,14 +337,15 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
     # Exercise the upgrade from the currently published tap before staging the
     # candidate. On retry this can already be the requested version.
     shared.command(["brew", "tap", shared.TAP])
+    baseline_dependencies = install_dependencies(target, "baseline")
+    started = time.monotonic()
     shared.command(["brew", "install", shared.FORMULA])
+    baseline_install = time.monotonic() - started
     previous_python = shared.command(["brew", "list", "--versions", "python@3.14"]).stdout.strip()
     previous_prefix = Path(shared.command(["brew", "--prefix", shared.FORMULA]).stdout.strip())
     previous = shared.command([str(previous_prefix / "bin/gh-address-cr"), "--version"]).stdout.strip()
     stage_formula(formula.read_text())
-    started = time.monotonic()
-    shared.command(["brew", "install", "--only-dependencies", shared.FORMULA])
-    dependencies = time.monotonic() - started
+    dependencies = install_dependencies(target, "candidate")
     samples = []
     for cache_state in ("empty", "warm"):
         for iteration in range(3):
@@ -371,9 +387,7 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
                     "tests.contract.test_agent_journey_contract"], env=env)
     # Reinstall exercises a changed Cellar installation without claiming that
     # the runner provided two different Python patch versions.
-    started = time.monotonic()
-    shared.command(["brew", "reinstall", "python@3.14"])
-    python_reinstall_seconds = time.monotonic() - started
+    python_reinstall_seconds = install_dependencies(target, "python-reinstall")
     shared.command(["brew", "linkage", "--test", shared.FORMULA])
     shared.command([str(prefix / "libexec/bin/python"), "-m", "scripts.release.verify_homebrew_install",
                     "--prefix", str(prefix), "--snapshot", str(load_snapshot(snapshot_dir)[1].with_suffix(".json")),
@@ -387,6 +401,7 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
     shared.write_json(directory / f"verify-{target}.json", {
         "target": target, "status": "passed", "formula_sha256": publication["formula_sha256"],
         "previous_version": previous, "dependency_seconds": dependencies, "samples": samples,
+        "baseline_dependency_seconds": baseline_dependencies, "baseline_install_seconds": baseline_install,
         "python_before": previous_python, "python_after": current_python,
         "python_upgraded": previous_python != current_python,
         "python_reinstall_seconds": python_reinstall_seconds,
@@ -395,7 +410,9 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
     lines = [
         f"# Homebrew verification: {target}", "",
         f"Version: {payload['version']}; previous installation: {previous}.",
-        f"System dependency installation: {dependencies:.3f} seconds.",
+        f"Published formula dependencies took {baseline_dependencies:.3f} seconds.",
+        f"Published formula installation took {baseline_install:.3f} seconds.",
+        f"Candidate dependencies took {dependencies:.3f} seconds.",
         f"Python changed during upgrade: {previous_python != current_python}.",
         "A false value means a Python-version upgrade was not exercised on this runner.", "",
         f"Python reinstall and subsequent runtime/linkage verification: {python_reinstall_seconds:.3f} seconds "
