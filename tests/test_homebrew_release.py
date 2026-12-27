@@ -333,6 +333,8 @@ class InstalledUpgradeTests(unittest.TestCase):
                     if argv[:2] == ["brew", "--prefix"]:
                         output = str(prefix)
                     elif argv == [str(prefix / "bin/gh-address-cr"), "--version"]:
+                        self.assertNotIn("PYTHONPATH", kwargs["env"])
+                        self.assertNotIn("PYTHONHOME", kwargs["env"])
                         output = f"gh-address-cr {version}"
                     elif argv == ["gh-address-cr", "--version"]:
                         # setup-homebrew-helper puts its newer CLI first on PATH.
@@ -346,6 +348,7 @@ class InstalledUpgradeTests(unittest.TestCase):
                 with mock.patch.object(release, "load_snapshot", return_value=(snapshot(), formula)), \
                      mock.patch.object(release, "stage_formula"), \
                      mock.patch.object(support, "command", side_effect=command), \
+                     mock.patch.dict(os.environ, {"PYTHONPATH": "checkout/src", "PYTHONHOME": "helper"}), \
                      self.assertRaisesRegex(RuntimeError, "stop before candidate installation"):
                     release.verify(root / "verification", candidate, "macos-15-intel")
                 self.assertEqual(selected, [expected_verb])
@@ -354,6 +357,117 @@ class InstalledUpgradeTests(unittest.TestCase):
                     ([support.FORMULA], None),
                     (["--only-dependencies", support.FORMULA], 7200),
                 ])
+
+
+class DeferredVerificationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.evidence = self.root / "verification"
+        self.original = self.evidence / f"homebrew-verify-{release.RETRY_TARGET}"
+        self.baseline = self.root / "Formula/gh-address-cr.rb"
+        self.baseline.parent.mkdir()
+        self.baseline.write_text("previous remote identity")
+        snapshot_name, metadata = release.source_names("1.2.3")
+        self.payload = snapshot()
+        (self.root / snapshot_name).write_text(support.formula_text(self.payload))
+        support.write_json(self.root / metadata, self.payload)
+        formula = self.root / "gh-address-cr.rb"
+        formula.write_text(source_formula())
+        self.digest = support.digest(formula)
+        support.write_json(self.root / "publication.json", {
+            "version": "1.2.3", "rebuild": 0, "targets": list(support.TARGETS),
+            "formula_sha256": self.digest, "source_formula_sha256": self.payload["formula_sha256"],
+        })
+        env = mock.patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "RbBtSn0w/gh-address-cr", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_WORKFLOW_REF": "RbBtSn0w/gh-address-cr/.github/workflows/release.yml@refs/heads/main",
+            "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "132", "GITHUB_RUN_ATTEMPT": "1",
+            "EXPECTED_SOURCE_SHA": COMMIT, "GITHUB_SHA": "d" * 40, "RELEASE_OPERATION": "release",
+            "PACKAGE_VERSION": "1.2.3", "BOTTLE_REBUILD": "0",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        for target in set(support.TARGETS) - {release.RETRY_TARGET}:
+            support.write_json(self.evidence / f"homebrew-verify-{target}/verify-{target}.json", {
+                "target": target, "formula_sha256": self.digest, "status": "passed",
+            })
+
+    def timeout(self):
+        return subprocess.TimeoutExpired(["brew", "install", "--only-dependencies", support.FORMULA], 7200)
+
+    def defer(self):
+        with mock.patch.object(support, "command", side_effect=[None, mock.Mock(stdout=str(self.root)), self.timeout()]):
+            self.assertFalse(release.verify(self.original, self.root, release.RETRY_TARGET, defer=True))
+        self.assertFalse(list(self.original.glob("verify-*.json")))
+        return json.loads((self.original / release.DEFERRED).read_text())
+
+    def test_one_timeout_only_all_siblings_required(self):
+        marker = self.defer()
+        self.assertEqual(release.verification_plan(self.root, self.evidence), marker)
+        with self.assertRaises(ValueError):
+            release.verification_plan(self.root, self.evidence, final=True)
+        for variable, value in [
+            ("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_SHA", "e" * 40), ("GITHUB_REPOSITORY", "other/repo"),
+            ("GITHUB_RUN_ID", "133"), ("GITHUB_EVENT_NAME", "pull_request"),
+            ("RELEASE_OPERATION", "recover"), ("EXPECTED_SOURCE_SHA", "f" * 40), ("BOTTLE_REBUILD", "1"),
+        ]:
+            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: value}), \
+                 self.assertRaises(ValueError):
+                release.verification_plan(self.root, self.evidence)
+        sibling = next(self.evidence.rglob("verify-*.json"))
+        correct = sibling.read_bytes()
+        sibling.unlink()
+        with self.assertRaises(ValueError):
+            release.verification_plan(self.root, self.evidence)
+        sibling.write_text(correct.decode().replace(self.digest, "f" * 64))
+        with self.assertRaises(ValueError):
+            release.verification_plan(self.root, self.evidence)
+        sibling.write_bytes(correct)
+        recovered = self.evidence / f"homebrew-verify-recovered/verify-{release.RETRY_TARGET}.json"
+        result = {"status": "passed", "target": release.RETRY_TARGET, "formula_sha256": self.digest}
+        support.write_json(recovered, result)
+        with self.assertRaises(ValueError):
+            release.verification_plan(self.root, self.evidence, final=True)
+        support.write_json(recovered, {**result, "recovered_from": marker})
+        self.assertEqual(release.verification_plan(self.root, self.evidence, final=True), marker)
+        with self.assertRaises(ValueError):
+            release.verification_plan(self.root, self.evidence)
+        (self.original / release.DEFERRED).unlink()
+        with self.assertRaises(ValueError):
+            release.verification_plan(self.root, self.evidence, final=True)
+
+    def test_changed_tap_and_second_timeout_stop(self):
+        marker = self.defer()
+        retry = self.root / "new"
+        with mock.patch.object(support, "command", side_effect=[None, mock.Mock(stdout=str(self.root)), self.timeout()]), \
+             self.assertRaises(subprocess.TimeoutExpired):
+            release.verify(retry, self.root, release.RETRY_TARGET, retry=marker)
+        self.assertFalse(list(retry.iterdir()))
+        self.baseline.write_text("different remote identity")
+        with mock.patch.object(support, "command", side_effect=[None, mock.Mock(stdout=str(self.root))]), \
+             self.assertRaisesRegex(ValueError, "baseline changed"):
+            release.verify(retry, self.root, release.RETRY_TARGET, retry=marker)
+
+    def test_ordinary_install_failure_never_becomes_a_retry(self):
+        for problem in (ValueError("rejected"), subprocess.TimeoutExpired(["brew", "upgrade"], 7200)):
+            with self.subTest(problem=problem), mock.patch.object(
+                support, "command", side_effect=[None, mock.Mock(stdout=str(self.root)), problem]
+            ), self.assertRaises(type(problem)):
+                release.verify(self.original, self.root, release.RETRY_TARGET, defer=True)
+        self.assertFalse(list(self.original.iterdir()))
+
+    def test_fresh_job_has_no_publisher_and_tap_waits(self):
+        workflow = (ROOT / ".github/workflows/homebrew.yml").read_text()
+        job = workflow.split("  resume-verification:\n")[1].split("  publish-tap:\n")[0]
+        self.assertIn("macos-26-intel", job)
+        self.assertIn("github.run_attempt == 1", job)
+        self.assertNotIn("secrets.", job)
+        self.assertNotIn(": write", job)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertIn("needs: [verification-plan, resume-verification]", workflow)
+        self.assertIn("needs.resume-verification.result == 'success'", workflow)
 
 
 class FormulaStagingTests(unittest.TestCase):
