@@ -1,0 +1,42 @@
+name: Verify published Intel bottles without publishing
+on:
+  push:
+    branches: [ci/verify-3260-intel-dec27]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 300
+    env:
+      DISABLE_TELEMETRY: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      BOTTLE_TARGET: macos-26-intel
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-homebrew-helper
+      - name: Read the immutable original publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/RbBtSn0w/gh-address-cr/actions/artifacts/17836291315/zip > "$RUNNER_TEMP/publication.zip"
+          echo "afa596200499d7321653ffcb3cdf776f930cb6cc8cb5b5c7c7c9932ac4474341  $RUNNER_TEMP/publication.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/publication.zip" -d publication
+          echo "d195e327cf5f9000eefda2fba0c1fb822860e09cedd0b7f9a907794b4ecb4094  publication/gh-address-cr.rb" | shasum -a 256 -c -
+      - name: Verify the published baseline and original Intel bottle
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          brew tap rbbtsn0w/tap
+          echo "7a0ca745ae7d38b8be355d4c09e8bdbd8db782673ca2dfb01df5eba45270ec56  $(brew --repository rbbtsn0w/tap)/Formula/gh-address-cr.rb" | shasum -a 256 -c -
+          python -m scripts.release.homebrew_release verify --directory verification --snapshot publication --target "$BOTTLE_TARGET"
+          cat verification/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-verify-macos-26-intel
+          path: verification/
+          if-no-files-found: error
