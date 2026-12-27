@@ -277,6 +277,40 @@ class BottleMergeTests(unittest.TestCase):
 
 
 class InstalledUpgradeTests(unittest.TestCase):
+    def test_native_dependencies_get_a_separate_bounded_intel_budget(self):
+        with mock.patch.object(support, "command") as run:
+            for target, timeout in (("macos-26-intel", 7200), ("macos-15-intel", 7200),
+                                    ("macos-15", 3600), ("macos-26", 3600)):
+                with self.subTest(target=target):
+                    release.install_dependencies(target, "build")
+                    run.assert_called_with(["brew", "install", "--only-dependencies", support.FORMULA],
+                                           timeout=timeout)
+                    release.install_dependencies(target, "python-reinstall")
+                    run.assert_called_with(["brew", "reinstall", "python@3.14"], timeout=timeout)
+            run.reset_mock()
+            with self.assertRaises(ValueError):
+                release.install_dependencies("unsupported-intel", "build")
+            run.assert_not_called()
+
+    def test_dependency_timeout_stops_before_install_or_upgrade(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            formula = root / "gh-address-cr.rb"
+            formula.write_text(source_formula())
+            support.write_json(root / "publication.json", {"formula_sha256": support.digest(formula)})
+            failure = subprocess.TimeoutExpired("brew", 7200)
+            with mock.patch.object(release, "load_snapshot", return_value=(snapshot(), formula)), \
+                 mock.patch.object(release, "stage_formula") as stage, \
+                 mock.patch.object(support, "command", side_effect=[None, failure]) as run, \
+                 self.assertRaises(subprocess.TimeoutExpired):
+                release.verify(root / "verification", root, "macos-26-intel")
+            self.assertEqual(run.call_args_list, [
+                mock.call(["brew", "tap", support.TAP]),
+                mock.call(["brew", "install", "--only-dependencies", support.FORMULA], timeout=7200),
+            ])
+            stage.assert_not_called()
+            self.assertFalse(list((root / "verification").glob("verify-*.json")))
+
     def test_upgrade_uses_installed_keg_version_even_when_helper_shadows_path(self):
         for old_version, expected_verb in (("1.2.2", "upgrade"), ("1.2.3", "reinstall")):
             with self.subTest(old_version=old_version), tempfile.TemporaryDirectory() as temp:
@@ -288,8 +322,11 @@ class InstalledUpgradeTests(unittest.TestCase):
                 support.write_json(candidate / "publication.json", {"formula_sha256": support.digest(formula)})
                 installed_prefix = root / "installed-keg"
                 selected = []
+                phases = []
 
-                def command(argv, *, version=old_version, prefix=installed_prefix, decisions=selected, **kwargs):
+                def command(argv, *, version=old_version, prefix=installed_prefix, decisions=selected, observed=phases, **kwargs):
+                    if argv[:2] == ["brew", "install"]:
+                        observed.append((argv[2:], kwargs.get("timeout")))
                     if argv[0] == "brew" and argv[1] in {"upgrade", "reinstall"}:
                         decisions.append(argv[1])
                         raise RuntimeError("stop before candidate installation")
@@ -312,6 +349,11 @@ class InstalledUpgradeTests(unittest.TestCase):
                      self.assertRaisesRegex(RuntimeError, "stop before candidate installation"):
                     release.verify(root / "verification", candidate, "macos-15-intel")
                 self.assertEqual(selected, [expected_verb])
+                self.assertEqual(phases, [
+                    (["--only-dependencies", support.FORMULA], 7200),
+                    ([support.FORMULA], None),
+                    (["--only-dependencies", support.FORMULA], 7200),
+                ])
 
 
 class FormulaStagingTests(unittest.TestCase):
