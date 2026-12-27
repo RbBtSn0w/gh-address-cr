@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -327,7 +328,73 @@ def publish_bottles(directory: Path, *, verify_only: bool = False) -> None:
         publish(published)
 
 
-def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
+RETRY_TARGET = "macos-26-intel"
+DEFERRED = "deferred-baseline.json"
+
+
+def deferred_identity(snapshot: Path, baseline: str) -> dict:
+    payload, _ = load_snapshot(snapshot)
+    publication = json.loads((snapshot / "publication.json").read_text())
+    owner = "RbBtSn0w/gh-address-cr"
+    expected = {
+        "GITHUB_REPOSITORY": owner, "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
+        "GITHUB_WORKFLOW_REF": f"{owner}/.github/workflows/release.yml@refs/heads/main",
+        "GITHUB_RUN_ATTEMPT": "1", "RELEASE_OPERATION": "release", "BOTTLE_REBUILD": "0",
+        "PACKAGE_VERSION": payload["version"], "EXPECTED_SOURCE_SHA": payload["commit"],
+    }
+    head = os.environ.get("GITHUB_SHA", "")
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    formula = shared.digest(snapshot / "gh-address-cr.rb")
+    if (any(os.environ.get(k) != v for k, v in expected.items())
+            or not re.fullmatch(r"[a-f0-9]{40}", head) or not re.fullmatch(r"[1-9]\d*", run)
+            or not re.fullmatch(r"[a-f0-9]{64}", baseline) or baseline == formula
+            or publication["formula_sha256"] != formula or publication["version"] != payload["version"]
+            or publication["source_formula_sha256"] != payload["formula_sha256"]
+            or publication["rebuild"] != 0 or sorted(publication["targets"]) != sorted(shared.TARGETS)):
+        raise ValueError("untrusted Homebrew verification continuation")
+    return {"protocol": 1, "repository": owner, "run": run, "attempt": 1, "head": head,
+            "version": payload["version"], "source": payload["commit"], "formula_sha256": formula,
+            "target": RETRY_TARGET, "phase": "baseline-dependencies", "status": "deferred",
+            "failure": "timeout", "timeout_seconds": 7200, "baseline_sha256": baseline}
+
+
+def verification_plan(snapshot: Path, evidence: Path, *, final: bool = False) -> dict | None:
+    """Only an exact scheduled timeout can authorize one fresh read-only job."""
+    formula = shared.digest(snapshot / "gh-address-cr.rb")
+    if json.loads((snapshot / "publication.json").read_text())["formula_sha256"] != formula:
+        raise ValueError("unverified Homebrew formula")
+    files = list(evidence.rglob("verify-*.json"))
+    rows = [json.loads(path.read_text()) for path in files]
+    markers = list(evidence.rglob(DEFERRED))
+    if not markers:
+        if any("recovered_from" in row for row in rows) or (evidence / "homebrew-verify-recovered").exists():
+            raise ValueError("continuation without original timeout")
+        shared.require_all_targets(rows, formula)
+        return None
+    if len(markers) != 1 or markers[0].parent != evidence / f"homebrew-verify-{RETRY_TARGET}":
+        raise ValueError("ambiguous verification timeout")
+    marker = json.loads(markers[0].read_text())
+    if marker != deferred_identity(snapshot, marker["baseline_sha256"]):
+        raise ValueError("verification timeout identity changed")
+    expected = set(shared.TARGETS)
+    if not final:
+        expected.remove(RETRY_TARGET)
+    if len(rows) != len(expected) or {r["target"] for r in rows} != expected:
+        raise ValueError("missing or duplicate verification evidence")
+    for path, row in zip(files, rows, strict=True):
+        target = row["target"]
+        label = "recovered" if target == RETRY_TARGET else target
+        if (path != evidence / f"homebrew-verify-{label}" / f"verify-{target}.json"
+                or row["status"] != "passed" or row["formula_sha256"] != formula
+                or (target == RETRY_TARGET and row.get("recovered_from") != marker)):
+            raise ValueError("unverified original target or continuation")
+    if final:
+        shared.require_all_targets(rows, formula)
+    return marker
+
+
+def verify(directory: Path, snapshot_dir: Path, target: str, *, defer: bool = False,
+           retry: dict | None = None) -> bool:
     payload, _ = load_snapshot(snapshot_dir)
     publication = json.loads((snapshot_dir / "publication.json").read_text())
     formula = snapshot_dir / "gh-address-cr.rb"
@@ -337,13 +404,34 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
     # Exercise the upgrade from the currently published tap before staging the
     # candidate. On retry this can already be the requested version.
     shared.command(["brew", "tap", shared.TAP])
-    baseline_dependencies = install_dependencies(target, "baseline")
+    baseline = None
+    if (defer and target == RETRY_TARGET) or retry is not None:
+        tap = Path(shared.command(["brew", "--repository", shared.TAP]).stdout.strip())
+        baseline = shared.digest(tap / "Formula/gh-address-cr.rb")
+        if retry is not None and (defer or target != RETRY_TARGET or retry != deferred_identity(snapshot_dir, baseline)):
+            raise ValueError("tap baseline changed before retry")
+    try:
+        baseline_dependencies = install_dependencies(target, "baseline")
+    except subprocess.TimeoutExpired as error:
+        if (not defer or target != RETRY_TARGET or retry is not None or not baseline
+                or error.timeout != 7200 or error.cmd != ["brew", "install", "--only-dependencies", shared.FORMULA]):
+            raise
+        shared.write_json(directory / DEFERRED, deferred_identity(snapshot_dir, baseline))
+        print("::warning::Intel baseline dependencies timed out. Awaiting sibling verification.", flush=True)
+        return False
     started = time.monotonic()
     shared.command(["brew", "install", shared.FORMULA])
     baseline_install = time.monotonic() - started
     previous_python = shared.command(["brew", "list", "--versions", "python@3.14"]).stdout.strip()
     previous_prefix = Path(shared.command(["brew", "--prefix", shared.FORMULA]).stdout.strip())
-    previous = shared.command([str(previous_prefix / "bin/gh-address-cr"), "--version"]).stdout.strip()
+    # The helper puts checkout/src first. A keg executable can import that
+    # checkout even when invoked by absolute path.
+    env = os.environ.copy()
+    for variable in ("PYTHONPATH", "PYTHONHOME", "GH_TOKEN", "GITHUB_TOKEN"):
+        env.pop(variable, None)
+    previous = shared.command([str(previous_prefix / "bin/gh-address-cr"), "--version"], env=env).stdout.strip()
+    if not re.fullmatch(r"gh-address-cr [0-9]+\.[0-9]+\.[0-9]+", previous):
+        raise ValueError("could not identify installed baseline")
     stage_formula(formula.read_text())
     dependencies = install_dependencies(target, "candidate")
     samples = []
@@ -375,10 +463,6 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
     shared.command(["brew", "test", shared.FORMULA])
     shared.command(["brew", "linkage", "--test", shared.FORMULA])
     prefix = Path(shared.command(["brew", "--prefix", shared.FORMULA]).stdout.strip())
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
-    env.pop("GH_TOKEN", None)
-    env.pop("GITHUB_TOKEN", None)
     env["GH_ADDRESS_CR_TEST_IN_PROCESS"] = "1"
     shared.command([str(prefix / "libexec/bin/python"), "-m", "scripts.release.verify_homebrew_install",
                     "--prefix", str(prefix), "--snapshot", str(load_snapshot(snapshot_dir)[1].with_suffix(".json")),
@@ -406,6 +490,7 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
         "python_upgraded": previous_python != current_python,
         "python_reinstall_seconds": python_reinstall_seconds,
         "tools": tools,
+        **({"recovered_from": retry} if retry else {}),
     })
     lines = [
         f"# Homebrew verification: {target}", "",
@@ -426,6 +511,7 @@ def verify(directory: Path, snapshot_dir: Path, target: str) -> None:
         "Startup, dependency and local OTLP evidence are in installed.json.",
     ]
     (directory / "summary.md").write_text("\n".join(lines) + "\n")
+    return True
 
 
 def publish_tap(directory: Path, evidence: Path, checkout: Path) -> None:
@@ -434,11 +520,11 @@ def publish_tap(directory: Path, evidence: Path, checkout: Path) -> None:
     formula = directory / "gh-address-cr.rb"
     if shared.digest(formula) != publication["formula_sha256"]:
         raise ValueError("final formula checksum differs")
-    shared.require_all_targets([json.loads(path.read_text()) for path in evidence.rglob("verify-*.json")],
-                               publication["formula_sha256"])
+    marker = verification_plan(directory, evidence, final=True)
     # Recheck uploaded assets before exposing their URLs through the tap.
     publish_bottles(directory, verify_only=True)
-    shared.update_tap(checkout, formula, name="gh-address-cr", version=payload["version"])
+    shared.update_tap(checkout, formula, name="gh-address-cr", version=payload["version"],
+                      expected_baseline=marker["baseline_sha256"] if marker else None)
 
 
 def publication_receipt(directory: Path, checkout: Path) -> dict:
@@ -461,9 +547,10 @@ def publication_receipt(directory: Path, checkout: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["prepare", "preserve-snapshot", "build", "merge",
-                                             "publish-bottles", "verify", "publish-tap"])
+                                             "publish-bottles", "verify", "plan-verification", "resume-verification", "publish-tap"])
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--version")
+    parser.add_argument("--defer-intel-baseline", action="store_true")
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--builds", type=Path)
@@ -478,21 +565,36 @@ def main() -> int:
         "prepare": ("version",), "preserve-snapshot": ("version",),
         "build": ("snapshot", "target"), "merge": ("snapshot", "builds"),
         "verify": ("snapshot", "target"), "publish-tap": ("evidence", "checkout"),
+        "plan-verification": ("evidence",), "resume-verification": ("snapshot", "evidence"),
     }
     for field in required.get(args.operation, ()):
         if getattr(args, field) is None:
             parser.error(f"{args.operation} requires --{field}")
     shared.add_current_span_event("release.phase.started", {"release.phase": args.operation})
+    if args.operation == "plan-verification":
+        marker = verification_plan(args.directory, args.evidence)
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
+            print("resume=" + ("intel" if marker else "none"), file=stream)
+        return 0
+    if args.operation == "resume-verification":
+        marker = verification_plan(args.snapshot, args.evidence)
+        if not marker:
+            raise ValueError("no recoverable verification")
+        verify(args.directory, args.snapshot, RETRY_TARGET, retry=marker)
+        return 0
     operations = {
         "prepare": lambda: prepare(args.directory, args.version),
         "preserve-snapshot": lambda: preserve_snapshot(args.directory, args.version),
         "build": lambda: build(args.directory.resolve(), args.snapshot, args.target, args.rebuild),
         "merge": lambda: merge(args.directory.resolve(), args.snapshot, args.builds, args.rebuild),
         "publish-bottles": lambda: publish_bottles(args.directory),
-        "verify": lambda: verify(args.directory, args.snapshot, args.target),
+        "verify": lambda: verify(args.directory, args.snapshot, args.target, defer=args.defer_intel_baseline),
         "publish-tap": lambda: publish_tap(args.directory, args.evidence, args.checkout),
     }
-    operations[args.operation]()
+    result = operations[args.operation]()
+    if args.operation == "verify" and result is False:
+        print(json.dumps({"status": "DEFERRED", "operation": args.operation}))
+        return 0
     if args.receipt and args.operation == "publish-tap":
         shared.write_json(args.receipt, publication_receipt(args.directory, args.checkout))
     shared.add_current_span_event("release.phase.completed", {"release.phase": args.operation})

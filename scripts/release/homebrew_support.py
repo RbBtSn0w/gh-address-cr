@@ -317,7 +317,8 @@ def github_json(endpoint: str) -> dict:
         return json.load(response)
 
 
-def update_tap(checkout: Path, formula: Path, *, name: str, version: str, attempts: int = 4) -> bool:
+def update_tap(checkout: Path, formula: Path, *, name: str, version: str, attempts: int = 4,
+               expected_baseline: str | None = None) -> bool:
     if name not in {"gh-address-cr", "gh-address-cr-dev"}:
         raise ValueError("unsupported tap formula")
     relative = f"Formula/{name}.rb"
@@ -330,6 +331,8 @@ def update_tap(checkout: Path, formula: Path, *, name: str, version: str, attemp
             work = Path(directory) / "tap"
             command(["git", "-C", str(checkout), "worktree", "add", "--quiet", "--detach", str(work), "FETCH_HEAD"])
             try:
+                if expected_baseline and digest(work / relative) not in {expected_baseline, digest(formula)}:
+                    raise ValueError("tap changed after deferred verification")
                 result = _write_and_push(work, relative, content, name, version)
                 if result is not False:
                     return result is True
