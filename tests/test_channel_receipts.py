@@ -24,7 +24,7 @@ class ChannelReceiptTests(unittest.TestCase):
             self.assertEqual(receipt['status'], 'completed')
             self.assertEqual(receipt['candidate_sha'], payload['commit'])
             self.assertEqual(receipt['remote_id'], 'b' * 40)
-            self.assertEqual(len(receipt['bottle_targets']), 4)
+            self.assertEqual(receipt['bottle_targets'], ['macos-15', 'macos-26'])
             with patch.object(homebrew_release, 'load_snapshot', return_value=(payload, root / 'gh-address-cr.rb')), patch.object(homebrew_release.shared, 'command', return_value=SimpleNamespace(stdout='different', returncode=0)):
                 with self.assertRaises(ValueError):
                     homebrew_release.publication_receipt(root, root / 'tap')

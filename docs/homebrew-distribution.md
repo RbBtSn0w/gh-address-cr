@@ -9,11 +9,13 @@ Homebrew uses `python@3.14`, `Language::Python::Virtualenv` and
 | macOS | Architecture | Runner | Expected bottle tag |
 | --- | --- | --- | --- |
 | 15 | Apple Silicon | `macos-15` | `arm64_sequoia` |
-| 15 | Intel | `macos-15-intel` | `sequoia` |
 | 26 | Apple Silicon | `macos-26` | `arm64_tahoe` |
-| 26 | Intel | `macos-26-intel` | `tahoe` |
 
-All four targets consume the same formula prepared on `macos-15`. Homebrew
+Intel macOS Homebrew bottles are discontinued (Homebrew moved Intel macOS to
+Tier 3 and stopped producing new Intel bottles). Intel macOS users should
+install via `uv tool install gh-address-cr` or `pipx install gh-address-cr`.
+
+Both Apple Silicon targets consume the same formula prepared on `macos-15`. Homebrew
 selects relocation and platform compatibility. No job forces bottle selection
 or claims an architecture-independent bottle. A missing compatible bottle can
 cause a normal user installation to build from source. Runner availability is
@@ -39,9 +41,9 @@ belongs to the job's Homebrew configuration; helper subprocess credentials and
 telemetry continue through the existing command wrapper.
 
 `.github/workflows/release.yml` builds and publishes Python distributions before invoking
-`.github/workflows/homebrew.yml`. The latter prepares/preserves a source formula, builds four
+`.github/workflows/homebrew.yml`. The latter prepares/preserves a source formula, builds two
 bottles, merges official bottle JSON, uploads immutable assets, verifies ordinary
-installation in four fresh jobs, then updates only the stable tap formula.
+installation in two fresh jobs, then updates only the stable tap formula.
 `dry-run` and `testpypi` render scaffolds but never invoke production Homebrew
 publication. No-version runs skip publication.
 
@@ -143,7 +145,7 @@ recovery remain supported.
 Upgrade baselines must execute the CLI inside the installed Homebrew prefix.
 The release helper has its own CLI on PATH, so an unqualified `gh-address-cr`
 cannot establish the previous installed version or choose upgrade versus
-reinstall. All four targets must record the actual installed-keg baseline.
+reinstall. Both targets must record the actual installed-keg baseline.
 
 Build jobs run source installation, formula tests and linkage checks.
 Independent jobs install/upgrade through the final public bottle URLs and
@@ -175,7 +177,7 @@ cannot change the build outcome; missing local acceptance spans do fail the
 explicit installed-exporter check.
 
 Before the first production release, run the repository's full local gates and
-review all four real workflow results. Also perform a normal installation on the
+review both real workflow results. Also perform a normal installation on the
 owner's current system and record actual compatibility selection if it falls
 outside the matrix. Do not use forced bottle installation as evidence. Local
 fixture tests and workflow lint establish orchestration contracts; they do not

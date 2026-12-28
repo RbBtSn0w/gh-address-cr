@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -106,7 +107,7 @@ class ReleasePolicyTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 release.validate_merged_bottles(bad, expected, version="1.2.3", rebuild=0)
 
-    def test_tap_publication_requires_four_results_and_only_checks_assets(self):
+    def test_tap_publication_requires_all_supported_results_and_only_checks_assets(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             formula = root / "gh-address-cr.rb"
@@ -117,7 +118,7 @@ class ReleasePolicyTests(unittest.TestCase):
             with mock.patch.object(release, "load_snapshot", return_value=(snapshot(), formula)), \
                  mock.patch.object(release, "publish_bottles") as assets, \
                  mock.patch.object(support, "update_tap") as tap:
-                with self.assertRaisesRegex(ValueError, "four"):
+                with self.assertRaisesRegex(ValueError, "supported"):
                     release.publish_tap(root, evidence, root / "tap")
                 assets.assert_not_called()
                 tap.assert_not_called()
@@ -128,7 +129,7 @@ class ReleasePolicyTests(unittest.TestCase):
                 assets.assert_called_once_with(root, verify_only=True)
                 tap.assert_called_once()
 
-    def test_all_four_unique_targets_must_pass(self):
+    def test_all_supported_unique_targets_must_pass(self):
         rows = [{"target": target, "status": "passed", "formula_sha256": "a" * 64}
                 for target in support.TARGETS]
         support.require_all_targets(rows, "a" * 64)
@@ -277,19 +278,19 @@ class BottleMergeTests(unittest.TestCase):
 
 
 class InstalledUpgradeTests(unittest.TestCase):
-    def test_native_dependencies_get_a_separate_bounded_intel_budget(self):
+    def test_native_dependencies_use_bounded_timeout_and_reject_intel_targets(self):
         with mock.patch.object(support, "command") as run:
-            for target, timeout in (("macos-26-intel", 7200), ("macos-15-intel", 7200),
-                                    ("macos-15", 3600), ("macos-26", 3600)):
+            for target in ("macos-15", "macos-26"):
                 with self.subTest(target=target):
                     release.install_dependencies(target, "build")
                     run.assert_called_with(["brew", "install", "--only-dependencies", support.FORMULA],
-                                           timeout=timeout)
+                                           timeout=3600)
                     release.install_dependencies(target, "python-reinstall")
-                    run.assert_called_with(["brew", "reinstall", "python@3.14"], timeout=timeout)
+                    run.assert_called_with(["brew", "reinstall", "python@3.14"], timeout=3600)
             run.reset_mock()
-            with self.assertRaises(ValueError):
-                release.install_dependencies("unsupported-intel", "build")
+            for target in ("macos-15-intel", "macos-26-intel", "unsupported-intel"):
+                with self.subTest(target=target), self.assertRaises(ValueError):
+                    release.install_dependencies(target, "build")
             run.assert_not_called()
 
     def test_dependency_timeout_stops_before_install_or_upgrade(self):
@@ -298,15 +299,15 @@ class InstalledUpgradeTests(unittest.TestCase):
             formula = root / "gh-address-cr.rb"
             formula.write_text(source_formula())
             support.write_json(root / "publication.json", {"formula_sha256": support.digest(formula)})
-            failure = subprocess.TimeoutExpired("brew", 7200)
+            failure = subprocess.TimeoutExpired("brew", 3600)
             with mock.patch.object(release, "load_snapshot", return_value=(snapshot(), formula)), \
                  mock.patch.object(release, "stage_formula") as stage, \
                  mock.patch.object(support, "command", side_effect=[None, failure]) as run, \
                  self.assertRaises(subprocess.TimeoutExpired):
-                release.verify(root / "verification", root, "macos-26-intel")
+                release.verify(root / "verification", root, "macos-26")
             self.assertEqual(run.call_args_list, [
                 mock.call(["brew", "tap", support.TAP]),
-                mock.call(["brew", "install", "--only-dependencies", support.FORMULA], timeout=7200),
+                mock.call(["brew", "install", "--only-dependencies", support.FORMULA], timeout=3600),
             ])
             stage.assert_not_called()
             self.assertFalse(list((root / "verification").glob("verify-*.json")))
@@ -350,124 +351,13 @@ class InstalledUpgradeTests(unittest.TestCase):
                      mock.patch.object(support, "command", side_effect=command), \
                      mock.patch.dict(os.environ, {"PYTHONPATH": "checkout/src", "PYTHONHOME": "helper"}), \
                      self.assertRaisesRegex(RuntimeError, "stop before candidate installation"):
-                    release.verify(root / "verification", candidate, "macos-15-intel")
+                    release.verify(root / "verification", candidate, "macos-15")
                 self.assertEqual(selected, [expected_verb])
                 self.assertEqual(phases, [
-                    (["--only-dependencies", support.FORMULA], 7200),
+                    (["--only-dependencies", support.FORMULA], 3600),
                     ([support.FORMULA], None),
-                    (["--only-dependencies", support.FORMULA], 7200),
+                    (["--only-dependencies", support.FORMULA], 3600),
                 ])
-
-
-class DeferredVerificationTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.evidence = self.root / "verification"
-        self.original = self.evidence / f"homebrew-verify-{release.RETRY_TARGET}"
-        self.baseline = self.root / "Formula/gh-address-cr.rb"
-        self.baseline.parent.mkdir()
-        self.baseline.write_text("previous remote identity")
-        snapshot_name, metadata = release.source_names("1.2.3")
-        self.payload = snapshot()
-        (self.root / snapshot_name).write_text(support.formula_text(self.payload))
-        support.write_json(self.root / metadata, self.payload)
-        formula = self.root / "gh-address-cr.rb"
-        formula.write_text(source_formula())
-        self.digest = support.digest(formula)
-        support.write_json(self.root / "publication.json", {
-            "version": "1.2.3", "rebuild": 0, "targets": list(support.TARGETS),
-            "formula_sha256": self.digest, "source_formula_sha256": self.payload["formula_sha256"],
-        })
-        env = mock.patch.dict(os.environ, {
-            "GITHUB_REPOSITORY": "RbBtSn0w/gh-address-cr", "GITHUB_REF": "refs/heads/main",
-            "GITHUB_WORKFLOW_REF": "RbBtSn0w/gh-address-cr/.github/workflows/release.yml@refs/heads/main",
-            "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "132", "GITHUB_RUN_ATTEMPT": "1",
-            "EXPECTED_SOURCE_SHA": COMMIT, "GITHUB_SHA": "d" * 40, "RELEASE_OPERATION": "release",
-            "PACKAGE_VERSION": "1.2.3", "BOTTLE_REBUILD": "0",
-        })
-        env.start()
-        self.addCleanup(env.stop)
-        for target in set(support.TARGETS) - {release.RETRY_TARGET}:
-            support.write_json(self.evidence / f"homebrew-verify-{target}/verify-{target}.json", {
-                "target": target, "formula_sha256": self.digest, "status": "passed",
-            })
-
-    def timeout(self):
-        return subprocess.TimeoutExpired(["brew", "install", "--only-dependencies", support.FORMULA], 7200)
-
-    def defer(self):
-        with mock.patch.object(support, "command", side_effect=[None, mock.Mock(stdout=str(self.root)), self.timeout()]):
-            self.assertFalse(release.verify(self.original, self.root, release.RETRY_TARGET, defer=True))
-        self.assertFalse(list(self.original.glob("verify-*.json")))
-        return json.loads((self.original / release.DEFERRED).read_text())
-
-    def test_one_timeout_only_all_siblings_required(self):
-        marker = self.defer()
-        self.assertEqual(release.verification_plan(self.root, self.evidence), marker)
-        with self.assertRaises(ValueError):
-            release.verification_plan(self.root, self.evidence, final=True)
-        for variable, value in [
-            ("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_SHA", "e" * 40), ("GITHUB_REPOSITORY", "other/repo"),
-            ("GITHUB_RUN_ID", "133"), ("GITHUB_EVENT_NAME", "pull_request"),
-            ("RELEASE_OPERATION", "recover"), ("EXPECTED_SOURCE_SHA", "f" * 40), ("BOTTLE_REBUILD", "1"),
-        ]:
-            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: value}), \
-                 self.assertRaises(ValueError):
-                release.verification_plan(self.root, self.evidence)
-        sibling = next(self.evidence.rglob("verify-*.json"))
-        correct = sibling.read_bytes()
-        sibling.unlink()
-        with self.assertRaises(ValueError):
-            release.verification_plan(self.root, self.evidence)
-        sibling.write_text(correct.decode().replace(self.digest, "f" * 64))
-        with self.assertRaises(ValueError):
-            release.verification_plan(self.root, self.evidence)
-        sibling.write_bytes(correct)
-        recovered = self.evidence / f"homebrew-verify-recovered/verify-{release.RETRY_TARGET}.json"
-        result = {"status": "passed", "target": release.RETRY_TARGET, "formula_sha256": self.digest}
-        support.write_json(recovered, result)
-        with self.assertRaises(ValueError):
-            release.verification_plan(self.root, self.evidence, final=True)
-        support.write_json(recovered, {**result, "recovered_from": marker})
-        self.assertEqual(release.verification_plan(self.root, self.evidence, final=True), marker)
-        with self.assertRaises(ValueError):
-            release.verification_plan(self.root, self.evidence)
-        (self.original / release.DEFERRED).unlink()
-        with self.assertRaises(ValueError):
-            release.verification_plan(self.root, self.evidence, final=True)
-
-    def test_changed_tap_and_second_timeout_stop(self):
-        marker = self.defer()
-        retry = self.root / "new"
-        with mock.patch.object(support, "command", side_effect=[None, mock.Mock(stdout=str(self.root)), self.timeout()]), \
-             self.assertRaises(subprocess.TimeoutExpired):
-            release.verify(retry, self.root, release.RETRY_TARGET, retry=marker)
-        self.assertFalse(list(retry.iterdir()))
-        self.baseline.write_text("different remote identity")
-        with mock.patch.object(support, "command", side_effect=[None, mock.Mock(stdout=str(self.root))]), \
-             self.assertRaisesRegex(ValueError, "baseline changed"):
-            release.verify(retry, self.root, release.RETRY_TARGET, retry=marker)
-
-    def test_ordinary_install_failure_never_becomes_a_retry(self):
-        for problem in (ValueError("rejected"), subprocess.TimeoutExpired(["brew", "upgrade"], 7200)):
-            with self.subTest(problem=problem), mock.patch.object(
-                support, "command", side_effect=[None, mock.Mock(stdout=str(self.root)), problem]
-            ), self.assertRaises(type(problem)):
-                release.verify(self.original, self.root, release.RETRY_TARGET, defer=True)
-        self.assertFalse(list(self.original.iterdir()))
-
-    def test_fresh_job_has_no_publisher_and_tap_waits(self):
-        workflow = (ROOT / ".github/workflows/homebrew.yml").read_text()
-        job = workflow.split("  resume-verification:\n")[1].split("  publish-tap:\n")[0]
-        self.assertIn("macos-26-intel", job)
-        self.assertIn("github.run_attempt == 1", job)
-        self.assertNotIn("secrets.", job)
-        self.assertNotIn(": write", job)
-        self.assertNotIn("continue-on-error", workflow)
-        self.assertIn("needs: [verification-plan, resume-verification]", workflow)
-        self.assertIn("needs.resume-verification.result == 'success'", workflow)
 
 
 class FormulaStagingTests(unittest.TestCase):
@@ -750,6 +640,18 @@ class WorkflowTrustTests(unittest.TestCase):
         for name in ('branches.yml', 'homebrew-preview.yml'):
             self.assertFalse((ROOT / '.github/workflows' / name).exists())
         self.assertNotIn('pr-dev-preview:', (ROOT / '.github/workflows/ci.yml').read_text())
+
+    def test_homebrew_workflow_targets_apple_silicon_only(self):
+        workflow = (ROOT / ".github/workflows/homebrew.yml").read_text()
+        parsed = yaml.safe_load(workflow)
+        for job_name in ("build-bottles", "verify-bottles"):
+            self.assertEqual(
+                parsed["jobs"][job_name]["strategy"]["matrix"]["runner"],
+                ["macos-15", "macos-26"],
+            )
+        for removed in ("macos-15-intel", "macos-26-intel", "plan-verification", "resume-verification"):
+            self.assertNotIn(removed, workflow)
+        self.assertNotIn("continue-on-error", workflow)
 
 
 if __name__ == "__main__":
