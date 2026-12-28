@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
 from packaging.version import Version
 
 from gh_address_cr import __version__ as RUNTIME_VERSION
@@ -690,8 +691,12 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertIn("workflow_call:", homebrew)
         self.assertNotIn("semantic-release", homebrew)
         self.assertNotIn("--force-bottle", homebrew)
-        for runner in ("macos-15", "macos-26"):
-            self.assertIn(runner, homebrew)
+        parsed_homebrew = yaml.safe_load(homebrew)
+        for job_name in ("build-bottles", "verify-bottles"):
+            self.assertEqual(
+                parsed_homebrew["jobs"][job_name]["strategy"]["matrix"]["runner"],
+                ["macos-15", "macos-26"],
+            )
         for removed in ("macos-15-intel", "macos-26-intel"):
             self.assertNotIn(removed, homebrew)
         self.assertIn("needs: [publish-bottles, verify-bottles]", homebrew)

@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -642,6 +643,12 @@ class WorkflowTrustTests(unittest.TestCase):
 
     def test_homebrew_workflow_targets_apple_silicon_only(self):
         workflow = (ROOT / ".github/workflows/homebrew.yml").read_text()
+        parsed = yaml.safe_load(workflow)
+        for job_name in ("build-bottles", "verify-bottles"):
+            self.assertEqual(
+                parsed["jobs"][job_name]["strategy"]["matrix"]["runner"],
+                ["macos-15", "macos-26"],
+            )
         for removed in ("macos-15-intel", "macos-26-intel", "plan-verification", "resume-verification"):
             self.assertNotIn(removed, workflow)
         self.assertNotIn("continue-on-error", workflow)
