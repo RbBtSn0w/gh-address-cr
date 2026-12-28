@@ -27,7 +27,7 @@ Install the runtime CLI (choose one):
 pipx install gh-address-cr
 # or (recommended; supports `gh-address-cr update`)
 uv tool install gh-address-cr
-# or on macOS / Linux via Homebrew
+# or on Apple Silicon macOS via Homebrew
 brew tap RbBtSn0w/tap && brew install gh-address-cr
 ```
 
@@ -781,7 +781,9 @@ Install with Homebrew:
 - `brew upgrade gh-address-cr`
 - `brew test gh-address-cr`
 
-Stable Homebrew releases target macOS 15 and 26 on Apple Silicon and Intel.
+Stable Homebrew releases target macOS 15 and 26 on Apple Silicon. Because
+Homebrew has deprecated Intel bottle supply, Intel macOS users should install
+via `uv tool install gh-address-cr` (or `pipx install gh-address-cr`).
 Matching bottles contain the prepared Python environment: application installation
 does not resolve Python dependencies or build packages. Homebrew may still update
 Python, OpenSSL or other system dependencies separately. Unsupported targets can
@@ -790,7 +792,7 @@ several minutes.
 
 The rolling `gh-address-cr-dev` formula uses fixed dependency resources and source
 installation. Unlink the stable formula before installing it; both expose the
-same CLI. Stable tap publication waits for all four bottle targets to pass.
+same CLI. Stable tap publication waits for both Apple Silicon bottle targets to pass.
 PyPI can therefore contain a newer version while Homebrew retains the last
 verified release. See [Homebrew distribution](docs/homebrew-distribution.md)
 for the support matrix, recovery procedure and diagnostic evidence.

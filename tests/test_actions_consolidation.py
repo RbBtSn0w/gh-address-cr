@@ -50,8 +50,10 @@ class ActionsConsolidationTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/homebrew.yml", release)
         self.assertIn("workflow_dispatch:", brew)
         self.assertIn("needs: [publish-bottles, verify-bottles]", brew)
-        for target in ("macos-15", "macos-15-intel", "macos-26", "macos-26-intel"):
+        for target in ("macos-15", "macos-26"):
             self.assertIn(target, brew)
+        for removed in ("macos-15-intel", "macos-26-intel"):
+            self.assertNotIn(removed, brew)
 
     def test_metadata_event_never_executes_source_or_produces_preview(self):
         ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())

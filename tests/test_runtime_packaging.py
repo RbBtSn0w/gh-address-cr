@@ -690,8 +690,10 @@ class RuntimePackagingTest(PythonScriptTestCase):
         self.assertIn("workflow_call:", homebrew)
         self.assertNotIn("semantic-release", homebrew)
         self.assertNotIn("--force-bottle", homebrew)
-        for runner in ("macos-15", "macos-15-intel", "macos-26", "macos-26-intel"):
+        for runner in ("macos-15", "macos-26"):
             self.assertIn(runner, homebrew)
+        for removed in ("macos-15-intel", "macos-26-intel"):
+            self.assertNotIn(removed, homebrew)
         self.assertIn("needs: [publish-bottles, verify-bottles]", homebrew)
         self.assertIn("preserve-snapshot", homebrew)
         self.assertIn("publish-tap", homebrew)

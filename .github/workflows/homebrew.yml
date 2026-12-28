@@ -112,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+        runner: [macos-15, macos-26]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -153,7 +153,7 @@ jobs:
         with:
           pattern: homebrew-build-*
           path: builds
-      - name: Merge four standard bottle metadata files
+      - name: Merge standard bottle metadata files
         run: >-
           python -m scripts.release.homebrew_release merge
           --directory publication --snapshot snapshot --builds builds --rebuild "$BOTTLE_REBUILD"
@@ -188,7 +188,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+        runner: [macos-15, macos-26]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -203,14 +203,9 @@ jobs:
       - name: Verify normal bottle installation and upgrade
         env:
           BOTTLE_TARGET: ${{ matrix.runner }}
-          ALLOW_DEFER: ${{ github.event_name == 'schedule' && github.run_attempt == 1 && inputs.operation == 'release' && inputs.rebuild == '0' }}
-        run: |
-          args=()
-          if [[ "$ALLOW_DEFER" == true && "$BOTTLE_TARGET" == macos-26-intel ]]; then
-            args+=(--defer-intel-baseline)
-          fi
-          python -m scripts.release.homebrew_release verify \
-            --directory verification --snapshot publication --target "$BOTTLE_TARGET" "${args[@]}"
+        run: >-
+          python -m scripts.release.homebrew_release verify
+          --directory verification --snapshot publication --target "$BOTTLE_TARGET"
       - name: Preserve verification and timing evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -225,78 +220,11 @@ jobs:
             cat verification/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  verification-plan:
-    needs: [publish-bottles, verify-bottles]
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    outputs:
-      resume: ${{ steps.scope.outputs.resume }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-homebrew-helper
-      - uses: actions/download-artifact@v4
-        with:
-          name: homebrew-publication
-          path: publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: homebrew-verify-*
-          path: verification
-      - name: Check the four targets or prove one eligible timeout
-        id: scope
-        run: >-
-          python -m scripts.release.homebrew_release plan-verification
-          --directory publication --evidence verification
-
-  resume-verification:
-    needs: verification-plan
-    if: >-
-      needs.verification-plan.outputs.resume == 'intel' &&
-      github.event_name == 'schedule' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/main' && vars.RELEASE_ENABLED == 'true'
-    runs-on: macos-26-intel
-    timeout-minutes: 300
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-homebrew-helper
-      - uses: actions/download-artifact@v4
-        with:
-          name: homebrew-publication
-          path: publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: homebrew-verify-*
-          path: original
-      - name: Retry only the deferred Intel verification on a clean runner
-        run: >-
-          python -m scripts.release.homebrew_release resume-verification
-          --directory verification --snapshot publication --evidence original
-      - uses: actions/upload-artifact@v4
-        with:
-          name: homebrew-verify-recovered
-          path: verification/
-          if-no-files-found: error
-      - name: Report recovered installation timing
-        run: cat verification/summary.md >> "$GITHUB_STEP_SUMMARY"
-
   publish-tap:
     outputs:
       receipt_artifact_id: ${{ steps.receipt.outputs.artifact-id }}
-    needs: [verification-plan, resume-verification]
-    if: >-
-      !cancelled() && needs.verification-plan.result == 'success' &&
-      vars.RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
-      ((needs.verification-plan.outputs.resume == 'none' && needs.resume-verification.result == 'skipped') ||
-      (needs.verification-plan.outputs.resume == 'intel' && needs.resume-verification.result == 'success'))
+    needs: [publish-bottles, verify-bottles]
+    if: vars.RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -326,7 +254,7 @@ jobs:
           repository: RbBtSn0w/homebrew-tap
           token: ${{ steps.homebrew-tap-token.outputs.token }}
           path: homebrew-tap
-      - name: Publish only after all four verification results pass
+      - name: Publish only after all supported verification results pass
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-

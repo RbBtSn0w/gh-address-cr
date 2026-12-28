@@ -36,9 +36,7 @@ TAP = "rbbtsn0w/tap"
 FORMULA = f"{TAP}/gh-address-cr"
 TARGETS = {
     "macos-15": "arm64_sequoia",
-    "macos-15-intel": "sequoia",
     "macos-26": "arm64_tahoe",
-    "macos-26-intel": "tahoe",
 }
 RESOURCE_RE = re.compile(
     r'^  resource "([a-z0-9]+(?:-[a-z0-9]+)*)" do\n'
@@ -148,7 +146,7 @@ def validate_snapshot(snapshot: dict, text: str, *, version: str, commit: str,
 
 def require_all_targets(rows: list[dict], formula_sha256: str) -> None:
     if len(rows) != len(TARGETS) or {row.get("target") for row in rows} != set(TARGETS):
-        raise ValueError("all four unique bottle targets are required")
+        raise ValueError("all supported unique bottle targets are required")
     if any(row.get("status") != "passed" or row.get("formula_sha256") != formula_sha256 for row in rows):
         raise ValueError("a bottle verification failed or used a different formula")
 
@@ -317,8 +315,7 @@ def github_json(endpoint: str) -> dict:
         return json.load(response)
 
 
-def update_tap(checkout: Path, formula: Path, *, name: str, version: str, attempts: int = 4,
-               expected_baseline: str | None = None) -> bool:
+def update_tap(checkout: Path, formula: Path, *, name: str, version: str, attempts: int = 4) -> bool:
     if name not in {"gh-address-cr", "gh-address-cr-dev"}:
         raise ValueError("unsupported tap formula")
     relative = f"Formula/{name}.rb"
@@ -331,8 +328,6 @@ def update_tap(checkout: Path, formula: Path, *, name: str, version: str, attemp
             work = Path(directory) / "tap"
             command(["git", "-C", str(checkout), "worktree", "add", "--quiet", "--detach", str(work), "FETCH_HEAD"])
             try:
-                if expected_baseline and digest(work / relative) not in {expected_baseline, digest(formula)}:
-                    raise ValueError("tap changed after deferred verification")
                 result = _write_and_push(work, relative, content, name, version)
                 if result is not False:
                     return result is True
